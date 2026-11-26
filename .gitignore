@@ -1,0 +1,6 @@
+# Daten und Schluessel gehoeren nie auf main
+*.enc
+*.dpapi
+daten.json
+__pycache__/
+.claude/
