@@ -29,6 +29,8 @@
   if (!ZR[Z.zr]) Z.zr = "1J";
   if (Z.dar !== "kerze") Z.dar = "linie";
   if (Z.wvar !== "filter") Z.wvar = "regel";
+  if (Z.hl == null) Z.hl = true;
+  if (Z.fvg == null) Z.fvg = true;
   Z.tab = Z.tab || "kennzahlen"; Z.dsort = Z.dsort || "standard"; Z.wsort = Z.wsort || "standard";
   Z.wfilter = Z.wfilter || "alle"; Z.dansicht = Z.dansicht || "positionen";
   function sichereZ() { sichere("kwm-ansicht-v1", Z); }
@@ -426,6 +428,9 @@
     h += '<div class="karte"><div class="charttools">' +
       segment("zr", Object.keys(ZR).map(function (k) { return [k, k]; }), Z.zr) +
       segment("dar", [["linie", "Linie"], ["kerze", "Kerzen", !w.kerzen]], Z.dar === "kerze" && w.kerzen ? "kerze" : "linie") +
+      '<div class="segment" role="group" aria-label="Markierungen ein- oder ausblenden" data-seg="mark">' +
+      '<button type="button" data-wert="hl"' + (Z.hl ? ' class="aktiv"' : "") + ">Hochs/Tiefs</button>" +
+      '<button type="button" data-wert="fvg"' + (Z.fvg ? ' class="aktiv"' : "") + ">Fair Value Gaps</button></div>" +
       '</div><div class="chart" id="chart" role="img" aria-label="Kursverlauf"></div><div class="legende" id="legende"></div><div class="kleiner chartnotiz" id="chartnotiz"></div></div>';
     var tabs = [["kennzahlen", "Kennzahlen"], ["fair", "Fairer Wert"]];
     if (w.ticker) tabs.push(["wellen", "Wellen-Test"]);
@@ -449,12 +454,16 @@
     if (name === "zr" || name === "dar") { Z[name] = wert; sichereZ(); markiereSegment(name, wert); zeichneChart(auswahl); return; }
     if (name === "wvar") { Z.wvar = wert; sichereZ(); $("panel").innerHTML = wellenHtml(auswahl); return; }
     if (name === "vjahr") { Z.vjahr = wert; sichereZ(); zeichne(true); return; }
+    if (name === "mark") { Z[wert] = !Z[wert]; sichereZ(); markiereMarken(); zeichneChart(auswahl); return; }
     if (name === "thema") { setzeThema(wert); markiereSegment(name, wert); return; }
     if (name === "wfilter") { Z.wfilter = wert; sichereZ(); markiereSegment(name, wert); zeichneWatchListe(); return; }
     Z[name] = wert; sichereZ(); zeichne(true);
   }
   function markiereSegment(name, wert) {
     document.querySelectorAll('[data-seg="' + name + '"] button').forEach(function (b) { b.classList.toggle("aktiv", b.getAttribute("data-wert") === wert); });
+  }
+  function markiereMarken() {
+    document.querySelectorAll('[data-seg="mark"] button').forEach(function (b) { b.classList.toggle("aktiv", !!Z[b.getAttribute("data-wert")]); });
   }
   function aufAktion(a, el) {
     if (a === "alle-signale") { alleSignale = !alleSignale; zeichne(true); }
@@ -641,6 +650,8 @@
     if (t0 - Date.parse(cd.grenze) > 12 * 864e5) noten.push("Kurse liegen erst ab " + datumDe(punkte[0][0]) + " vor.");
     var lo = Infinity, hi = -Infinity;
     punkte.forEach(function (p) { var a = kerze ? p[3] : p[1], b = kerze ? p[2] : p[1]; if (a < lo) lo = a; if (b > hi) hi = b; });
+    var wenden = Z.hl ? (w.wenden || []).filter(function (p) { var t = Date.parse(p[0]); return t >= t0 && t <= t1; }) : [];
+    wenden.forEach(function (p) { lo = Math.min(lo, p[1]); hi = Math.max(hi, p[1]); });   // Wochenkurse treffen das Extrem nicht immer
     var spanne = hi - lo || hi * 0.02 || 1;
     function nah(v) { return v != null && v >= lo - spanne * 0.5 && v <= hi + spanne * 0.5; }
     var breit = Z.zr === "1J" || Z.zr === "3J";
@@ -658,7 +669,7 @@
     var zielZeichnen = zielKurs != null && hat(w) && zielKurs >= lo - spanne * 0.6 && zielKurs <= hi + spanne * 0.6;
     if (zielZeichnen) { lo = Math.min(lo, zielKurs); hi = Math.max(hi, zielKurs); }
     else if (zielKurs != null && hat(w)) noten.push("Zielkurs " + nf2.format(zielKurs) + " liegt außerhalb der Kursachse.");
-    var pad = (hi - lo) * 0.06 || 1; lo -= pad; hi += pad;
+    var pad = (hi - lo) * (wenden.length ? 0.13 : 0.06) || 1; lo -= pad; hi += pad;   // Platz fuer Dreieck und Kurs
     function x(d) { return R.l + (Date.parse(d) - t0) / Math.max(1, t1 - t0) * plotB; }
     function y(v) { return R.o + (1 - (v - lo) / (hi - lo)) * (H - R.o - R.u); }
     var svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
@@ -678,6 +689,20 @@
       s += '<line x1="' + R.l + '" x2="' + (B - R.r) + '" y1="' + y(p[0]).toFixed(1) + '" y2="' + y(p[0]).toFixed(1) + '" stroke="var(--ink3)" stroke-dasharray="3 4"/>' +
         '<text x="' + (R.l + 4) + '" y="' + (y(p[0]) - 5).toFixed(1) + '" font-size="11" fill="var(--ink2)">' + p[1] + " " + nf2.format(p[0]) + "</text>";
     });
+    // Offene Fair Value Gaps: Band von der mittleren Kerze bis zum rechten Rand, unter dem Kurs
+    var fvgSichtbar = 0;
+    if (Z.fvg && w.kerzen && w.kerzen.fvg) {
+      w.kerzen.fvg.forEach(function (g) {
+        if (Date.parse(g.von) > t1) return;
+        var x1 = Math.max(R.l, x(g.von)), x2 = B - R.r;
+        var y1 = Math.max(R.o, y(g.oben)), y2 = Math.min(H - R.u, y(g.unten));
+        if (y2 - y1 < 1 || x2 <= x1) return;
+        var farbe = g.typ === "steigend" ? "var(--plus)" : "var(--minus)";
+        fvgSichtbar++;
+        s += '<rect x="' + x1.toFixed(1) + '" y="' + y1.toFixed(1) + '" width="' + (x2 - x1).toFixed(1) + '" height="' + (y2 - y1).toFixed(1) +
+          '" fill="' + farbe + '" fill-opacity="0.13" stroke="' + farbe + '" stroke-opacity="0.45" stroke-width="1"/>';
+      });
+    }
     if (kerze) {
       var spanTage = Math.max(1, (t1 - t0) / 864e5), proKerze = cd.woche ? 7 : 1.4;
       var kb = Math.max(1, Math.min(14, plotB / Math.max(1, spanTage / proKerze) * 0.68));
@@ -692,6 +717,23 @@
       s += '<path d="' + pfad + "L" + x(punkte[punkte.length - 1][0]).toFixed(1) + "," + (H - R.u) + "L" + x(punkte[0][0]).toFixed(1) + "," + (H - R.u) + 'Z" fill="var(--serie-weich)"/>' +
         '<path d="' + pfad + '" fill="none" stroke="var(--serie)" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>';
     }
+    // Bestaetigte Hochs (▼) und Tiefs (▲); Kurse daneben nur bei wenigen Punkten, sonst beim Antippen
+    var mitKurs = wenden.length <= 10, belegt = [];
+    medians.forEach(function (m) { belegt.push([R.l + 20, y(m[0]) - 5], [R.l + 70, y(m[0]) - 5]); });   // Beschriftung von uebl. Tief/Hoch freihalten
+    wenden.forEach(function (p) {
+      var px = x(p[0]), py = y(p[1]), hoch = p[2] === "hoch", farbe = hoch ? "var(--minus)" : "var(--plus)";
+      s += hoch
+        ? '<path d="M' + (px - 4).toFixed(1) + "," + (py - 11).toFixed(1) + "h8l-4,6z" + '" fill="' + farbe + '"/>'
+        : '<path d="M' + (px - 4).toFixed(1) + "," + (py + 11).toFixed(1) + "h8l-4,-6z" + '" fill="' + farbe + '"/>';
+      if (mitKurs) {
+        var ty = hoch ? Math.max(R.o + 9, py - 14) : Math.min(H - R.u - 3, py + 21);
+        var anker = px > B - R.r - 26 ? "end" : px < R.l + 26 ? "start" : "middle";
+        var mitte = anker === "end" ? px - 18 : anker === "start" ? px + 18 : px;
+        if (belegt.some(function (b) { return Math.abs(b[0] - mitte) < 38 && Math.abs(b[1] - ty) < 12; })) return;
+        belegt.push([mitte, ty]);
+        s += '<text x="' + px.toFixed(1) + '" y="' + ty.toFixed(1) + '" font-size="10" text-anchor="' + anker + '" fill="var(--ink2)" style="font-variant-numeric:tabular-nums">' + nf2.format(p[1]) + "</text>";
+      }
+    });
     if (zielZeichnen) {
       s += '<line x1="' + R.l + '" x2="' + (B - R.r) + '" y1="' + y(zielKurs).toFixed(1) + '" y2="' + y(zielKurs).toFixed(1) + '" stroke="var(--warnung)" stroke-width="1.5" stroke-dasharray="6 4"/>' +
         '<text x="' + (B - R.r - 4) + '" y="' + (y(zielKurs) - 5).toFixed(1) + '" font-size="11" font-weight="600" text-anchor="end" fill="var(--ink)">Zielkurs ' + nf2.format(zielKurs) + "</text>";
@@ -721,7 +763,8 @@
       function imFenster(k) { return k.datum > von && k.datum <= p[0]; }
       var vergleich = w.kurs != null ? " · heute " + pz(w.kurs / schluss - 1) : "";
       var ereignis = (w.kaeufe || []).filter(imFenster).map(function (k) { return "<br>Kauf " + nf4.format(k.stueck) + " Stk zu " + nf2.format(k.kurs); }).join("") +
-        (w.verkaeufe || []).filter(imFenster).map(function (k) { return "<br>Verkauf " + nf4.format(k.stueck) + " Stk zu " + nf2.format(k.kurs); }).join("");
+        (w.verkaeufe || []).filter(imFenster).map(function (k) { return "<br>Verkauf " + nf4.format(k.stueck) + " Stk zu " + nf2.format(k.kurs); }).join("") +
+        wenden.filter(function (k) { return k[0] > von && k[0] <= p[0]; }).map(function (k) { return "<br>" + (k[2] === "hoch" ? "▼ Hoch " : "▲ Tief ") + nf2.format(k[1]); }).join("");
       var kopf = (cd.woche ? "Woche bis " : "") + datumDe(p[0]);
       tip.innerHTML = kerze
         ? kopf + "<br>Eröffn. " + nf2.format(p[1]) + " · Hoch " + nf2.format(p[2]) + "<br>Tief " + nf2.format(p[3]) + " · <b>Schluss " + nf2.format(p[4]) + '</b><br><span class="kleiner">' + vergleich.slice(3) + "</span>" + ereignis
@@ -741,6 +784,8 @@
     if (medians.length) lg += '<span class="lg-median">übliches Tief/Hoch</span>';
     if ((w.kaeufe || []).length || (w.verkaeufe || []).length) lg += "<span>▲ Kauf ▽ Verkauf</span>";
     if (zielZeichnen) lg += '<span class="lg-ziel">Zielkurs</span>';
+    if (wenden.length) lg += '<span><i style="color:var(--minus);font-style:normal">▼</i> Hoch <i style="color:var(--plus);font-style:normal">▲</i> Tief</span>';
+    if (fvgSichtbar) lg += '<span><i style="color:var(--plus);font-style:normal">▮</i> <i style="color:var(--minus);font-style:normal">▮</i> offene Fair Value Gaps (' + fvgSichtbar + ")</span>";
     $("legende").innerHTML = lg;
     $("chartnotiz").textContent = noten.join(" ") || "Finger auf den Chart legen und ziehen zeigt Datum und Kurs.";
   }
@@ -973,6 +1018,8 @@
       "<p>Signale sind Zonenwechsel seit dem letzten Lauf, Werte in der Kaufzone, Bestand in der Verkaufszone oder im Abwärtstrend und Termine in den nächsten " + WARN_TAGE + " Tagen.</p>" +
       "<h3>Kennzahlen</h3><p>RSI 14 Tage: unter 30 gilt als überverkauft, über 70 als überkauft. Größter Rückgang: stärkster Fall vom Hoch zum Tief in 12 Monaten. KGV: Kurs geteilt durch den Gewinn je Aktie des letzten Geschäftsjahrs.</p>" +
       "<h3>Chart</h3><p>Als Linie Tagesschlusskurse, bei 3 Jahren Wochenschlusskurse. Kerzen: ein Tag (bis 6 Monate) oder eine Woche, Körper von Eröffnung bis Schluss, Strich von Tief bis Hoch. ▲ und ▽ sind deine Käufe und Verkäufe laut Trade Republic. Finger auf den Chart legen und seitlich ziehen zeigt die Kurse.</p>" +
+      "<h3>Hochs, Tiefs und Fair Value Gaps</h3><p>Rotes ▼ und grünes ▲ sind bestätigte Hochs und Tiefs: Danach lief der Kurs mindestens 5 % in die Gegenrichtung. Das jüngste Extrem fehlt, bis das passiert. Die Regel ist dieselbe wie bei den Schwüngen im Report, einzelne Punkte können abweichen. Schwarze ▲ und weiße ▽ sind deine Trades.</p>" +
+      "<p>Eine Fair Value Gap ist eine Lücke aus drei Tageskerzen: Das Tief der dritten liegt über dem Hoch der ersten (grün, steigend) oder ihr Hoch unter dem Tief der ersten (rot, fallend). Gezeigt werden offene Lücken ab 1 % des Kurses im sichtbaren Kursbereich. Die Kerze des laufenden Tages ist vorläufig, Lücken daraus können wieder verschwinden. Beides beschreibt vergangene Kurse und ist kein Signal.</p>" +
       "<h3>Wellen-Test</h3><p>Spielt die Zonenregel (Kauf bis Rang " + D.zoneTief + ", Verkauf ab Rang " + D.zoneHoch + ") auf den gespeicherten Kursen durch, zum Schlusskurs, ohne Gebühren, Steuern und Dividenden. Ein Rückblick, keine Prognose.</p>" +
       "<h3>Fairer Wert</h3><p>Zweistufiges DCF auf den freien Cashflow, bei Versicherern und Banken auf die Dividenden. Konservativ: halbes Wachstum, Zins plus 1 Punkt, ewig 1,5 %. Optimistisch: Wachstum mal 1,25, Zins minus 1 Punkt, ewig 2,5 %. Eine Bandbreite, kein Kursziel.</p>" +
       "<h3>Verkauf rechnen und Zielkurs</h3><p>Verkauft werden zuerst die ältesten Kaufposten (FIFO). Aktiengewinne werden erst mit dem Aktienverlusttopf, dann mit dem allgemeinen Topf, dann mit dem Sparerpauschbetrag verrechnet. Aktienfonds 30 %, Mischfonds 15 % steuerfrei. 25 % Kapitalertragsteuer, 5,5 % Soli darauf, Kirchensteuer nach Ertrag geteilt durch (4 plus Satz). Der Zielkurs ist der kleinste Kurs, bei dem nach Kosten und Steuern mindestens der Wunschgewinn bleibt.</p>" +
