@@ -22,7 +22,9 @@ GitHub Pages (Zweig gh-pages): App + daten.enc  ──>  Handy entschlüsselt mi
 - Das Handy zeigt den Stand des letzten Laufs am PC. Neue Kurse holt nur der PC.
 - Ohne Netz zeigt die App den zuletzt geladenen Stand und sagt das oben an.
 - Der Zweig `gh-pages` enthält immer genau einen Commit (App und aktuelle
-  Daten). Alte Datenstände bleiben deshalb nicht in der Versionsgeschichte liegen.
+  Daten), damit das Repository nicht mit jedem Lauf wächst. Frühere,
+  verschlüsselte Datenstände können bei GitHub über ihre Commit-Nummer trotzdem
+  noch eine Zeit lang abrufbar sein.
 
 ## Einrichten (einmalig, am PC)
 
@@ -46,7 +48,8 @@ GitHub Pages (Zweig gh-pages): App + daten.enc  ──>  Handy entschlüsselt mi
 
 Danach laden `kurs_wellen_start.bat` (Aufgabenplanung) und `depot_import.bat`
 im Ordner `C:\kurs_wellen_paket` nach jedem Lauf automatisch hoch. Das Ergebnis
-steht als eine Zeile „Handy-Export: …“ in `lauf.log`.
+steht als eine Zeile „Handy-Export: …“ bei `kurs_wellen_start.bat` in `lauf.log`,
+bei `depot_import.bat` im Konsolenfenster.
 
 ## Auf dem Handy
 
@@ -71,7 +74,9 @@ Depot-Import, alle Erklärungen und „Passwort auf diesem Gerät vergessen“.
 - Auf dem Handy liegt der Schlüssel als nicht exportierbares Objekt im
   Browser-Speicher der App. Wer dein entsperrtes Handy hat, kann die App öffnen.
 - Passwort ändern: `--einrichten` erneut ausführen und exportieren. Das Handy
-  fragt beim nächsten Öffnen nach dem neuen Passwort.
+  fragt beim nächsten Öffnen nach dem neuen Passwort. Frühere Datenstände, die
+  noch abrufbar sind oder die jemand gespeichert hat, schützt weiterhin nur das
+  alte Passwort. Deshalb schon beim ersten Mal ein starkes wählen.
 - Die Seite ist für Suchmaschinen gesperrt (`noindex`), aber nicht geheim: wer
   die Adresse kennt, sieht die Sperrseite.
 
