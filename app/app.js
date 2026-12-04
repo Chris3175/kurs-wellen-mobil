@@ -179,6 +179,8 @@
     gv = depotwert - einstand;
     SIG = []; sigJeId = {};
     D.werte.forEach(function (w) {
+      // ETFs und Fonds: keine Signale, wie im Dashboard am PC (Schalter SIGNALE_FUER_FONDS in dashboard.py)
+      if (!D.signaleFonds && w.art && w.art !== "aktie") return;
       var t = [], prio = 9, z = zoneInfo(w);
       if (w.neu && z && w.zone !== "mitte") { t.push("neu: " + z.text); prio = 0; }
       else if (w.zone === "tief" && w.trend !== "abwaerts") { t.push("Kaufzone"); prio = 1; }
@@ -1015,7 +1017,7 @@
   function hilfeHtml() {
     return "<h3>Zonen und Signale</h3>" +
       "<p>Die Position im Jahr ist der Rang des aktuellen Kurses unter allen Schlusskursen der letzten " + D.fenster + " Tage. Bis Rang " + D.zoneTief + " gilt ein Wert als Kaufzone, ab Rang " + D.zoneHoch + " als oberes Ende, bei Bestand als Verkaufszone. Fällt gleichzeitig der Durchschnitt der letzten 200 Tage, steht statt der Kaufzone die Warnung Tief, Abwärtstrend.</p>" +
-      "<p>Signale sind Zonenwechsel seit dem letzten Lauf, Werte in der Kaufzone, Bestand in der Verkaufszone oder im Abwärtstrend und Termine in den nächsten " + WARN_TAGE + " Tagen.</p>" +
+      "<p>Signale sind Zonenwechsel seit dem letzten Lauf, Werte in der Kaufzone, Bestand in der Verkaufszone oder im Abwärtstrend und Termine in den nächsten " + WARN_TAGE + " Tagen." + (D.signaleFonds ? "" : " ETFs und Fonds stehen nicht in den Signalen, weil sie langfristig gehalten werden; ihre Zone zeigt der Wert selbst.") + "</p>" +
       "<h3>Kennzahlen</h3><p>RSI 14 Tage: unter 30 gilt als überverkauft, über 70 als überkauft. Größter Rückgang: stärkster Fall vom Hoch zum Tief in 12 Monaten. KGV: Kurs geteilt durch den Gewinn je Aktie des letzten Geschäftsjahrs.</p>" +
       "<h3>Chart</h3><p>Als Linie Tagesschlusskurse, bei 3 Jahren Wochenschlusskurse. Kerzen: ein Tag (bis 6 Monate) oder eine Woche, Körper von Eröffnung bis Schluss, Strich von Tief bis Hoch. ▲ und ▽ sind deine Käufe und Verkäufe laut Trade Republic. Finger auf den Chart legen und seitlich ziehen zeigt die Kurse.</p>" +
       "<h3>Hochs, Tiefs und Fair Value Gaps</h3><p>Rotes ▼ und grünes ▲ sind bestätigte Hochs und Tiefs: Danach lief der Kurs mindestens 5 % in die Gegenrichtung. Das jüngste Extrem fehlt, bis das passiert. Die Regel ist dieselbe wie bei den Schwüngen im Report, einzelne Punkte können abweichen. Schwarze ▲ und weiße ▽ sind deine Trades.</p>" +
