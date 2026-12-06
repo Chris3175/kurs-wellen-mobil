@@ -26,11 +26,23 @@
   var Z = lade("kwm-ansicht-v1");
   var einst = lade("kwm-rechner-v1");
   var ZR = { "1M": 31, "3M": 92, "6M": 183, "1J": 365, "3J": 1095 };
+  // Kerzen im Tagesverlauf (wie am PC): Zeitraeume in Handelstagen, je Raster eigene Auswahl
+  var RASTER_NAME = { tag: "Tag", h4: "H4", h1: "H1", m5: "M5" };
+  var RASTER_TEXT = { tag: "Tageskerzen", h4: "4-Stunden-Kerzen", h1: "Stunden-Kerzen", m5: "5-Minuten-Kerzen" };
+  var ZRI = { h4: [["1M", 21], ["3M", 63]], h1: [["1W", 5], ["2W", 10], ["1M", 21]], m5: [["1T", 1], ["3T", 3]] };
+  var ZRI_STANDARD = { h4: "3M", h1: "2W", m5: "1T" };
   if (!ZR[Z.zr]) Z.zr = "1J";
   if (Z.dar !== "kerze") Z.dar = "linie";
+  if (!RASTER_NAME[Z.raster]) Z.raster = "tag";
+  if (!Z.zri || typeof Z.zri !== "object") Z.zri = {};
+  Object.keys(ZRI).forEach(function (r) { if (!ZRI[r].some(function (e) { return e[0] === Z.zri[r]; })) Z.zri[r] = ZRI_STANDARD[r]; });
   if (Z.wvar !== "filter") Z.wvar = "regel";
-  if (Z.hl == null) Z.hl = true;
-  if (Z.fvg == null) Z.fvg = true;
+  if (Z.lvar !== "mitte") Z.lvar = "abpraller";
+  if (Z.lstopp !== "kerze") Z.lstopp = "kante";
+  if (["marke", "abprall", "ausbruch"].indexOf(Z.tvar) < 0) Z.tvar = "marke";
+  if (["wellen", "luecken", "trend"].indexOf(Z.test) < 0) Z.test = "wellen";
+  ["hl", "fvg", "fvgtag", "tl", "ma", "vol"].forEach(function (k) { if (Z[k] == null) Z[k] = true; });
+  if (Z.tab === "wellen") Z.tab = "tests";     // frueher eigener Reiter, jetzt unter "Tests"
   Z.tab = Z.tab || "kennzahlen"; Z.dsort = Z.dsort || "standard"; Z.wsort = Z.wsort || "standard";
   Z.wfilter = Z.wfilter || "alle"; Z.dansicht = Z.dansicht || "positionen";
   function sichereZ() { sichere("kwm-ansicht-v1", Z); }
@@ -427,45 +439,49 @@
         ["Depotanteil", p.wert != null && depotwert ? nf1.format(p.wert / depotwert * 100) + " %" : "–", ""]
       ].map(function (x) { return '<div><div class="bez">' + x[0] + '</div><div class="wert ' + x[2] + '">' + x[1] + "</div></div>"; }).join("") + "</div>";
     }
-    h += '<div class="karte"><div class="charttools">' +
-      segment("zr", Object.keys(ZR).map(function (k) { return [k, k]; }), Z.zr) +
-      segment("dar", [["linie", "Linie"], ["kerze", "Kerzen", !w.kerzen]], Z.dar === "kerze" && w.kerzen ? "kerze" : "linie") +
-      '<div class="segment" role="group" aria-label="Markierungen ein- oder ausblenden" data-seg="mark">' +
-      '<button type="button" data-wert="hl"' + (Z.hl ? ' class="aktiv"' : "") + ">Hochs/Tiefs</button>" +
-      '<button type="button" data-wert="fvg"' + (Z.fvg ? ' class="aktiv"' : "") + ">Fair Value Gaps</button></div>" +
-      '</div><div class="chart" id="chart" role="img" aria-label="Kursverlauf"></div><div class="legende" id="legende"></div><div class="kleiner chartnotiz" id="chartnotiz"></div></div>';
+    h += '<div class="karte"><div class="charttools" id="charttools"></div>' +
+      '<div class="chart" id="chart" role="img" aria-label="Kursverlauf"></div><div class="legende" id="legende"></div><div class="kleiner chartnotiz" id="chartnotiz"></div></div>';
     var tabs = [["kennzahlen", "Kennzahlen"], ["fair", "Fairer Wert"]];
-    if (w.ticker) tabs.push(["wellen", "Wellen-Test"]);
+    if (w.ticker) tabs.push(["tests", "Tests"]);
     if (hat(w)) tabs.push(["verkauf", "Verkauf"]);
     var tab = tabs.some(function (t) { return t[0] === Z.tab; }) ? Z.tab : "kennzahlen";
     h += '<div class="reiter">' + segment("tab", tabs, tab) + '</div><div id="panel"></div>';
     el.innerHTML = h;
+    chartGesten($("chart"));
     zeichneChart(w);
     zeichnePanel(w, tab);
   }
   function zeichnePanel(w, tab) {
     var el = $("panel");
     if (tab === "fair") el.innerHTML = fairHtml(w);
-    else if (tab === "wellen") el.innerHTML = wellenHtml(w);
+    else if (tab === "tests") el.innerHTML = testsHtml(w);
     else if (tab === "verkauf") { el.innerHTML = rechnerHtml(); rechnerStart(w); }
     else el.innerHTML = kennzahlenHtml(w);
   }
 
   function aufSegment(name, wert) {
     if (name === "tab") { Z.tab = wert; sichereZ(); markiereSegment(name, wert); zeichnePanel(auswahl, wert); return; }
-    if (name === "zr" || name === "dar") { Z[name] = wert; sichereZ(); markiereSegment(name, wert); zeichneChart(auswahl); return; }
-    if (name === "wvar") { Z.wvar = wert; sichereZ(); $("panel").innerHTML = wellenHtml(auswahl); return; }
+    if (name === "zr") {
+      var r = rasterVon(auswahl);
+      if (r === "tag") Z.zr = wert; else Z.zri[r] = wert;
+      ausschnitt = null;           // auch derselbe Zeitraum noch einmal: Ausschnitt zuruecksetzen
+      sichereZ(); zeichneChart(auswahl); return;
+    }
+    if (name === "dar") {          // Linie, Kerzen (Tag) oder Kerzen im Tagesverlauf
+      if (wert === "linie") Z.dar = "linie"; else { Z.dar = "kerze"; Z.raster = wert; }
+      sichereZ(); zeichneChart(auswahl); return;
+    }
+    if (name === "mark") { Z[wert] = !Z[wert]; sichereZ(); zeichneChart(auswahl); return; }
+    if (name === "wvar" || name === "test" || name === "lvar" || name === "lstopp" || name === "tvar") {
+      Z[name] = wert; sichereZ(); $("panel").innerHTML = testsHtml(auswahl); return;
+    }
     if (name === "vjahr") { Z.vjahr = wert; sichereZ(); zeichne(true); return; }
-    if (name === "mark") { Z[wert] = !Z[wert]; sichereZ(); markiereMarken(); zeichneChart(auswahl); return; }
     if (name === "thema") { setzeThema(wert); markiereSegment(name, wert); return; }
     if (name === "wfilter") { Z.wfilter = wert; sichereZ(); markiereSegment(name, wert); zeichneWatchListe(); return; }
     Z[name] = wert; sichereZ(); zeichne(true);
   }
   function markiereSegment(name, wert) {
     document.querySelectorAll('[data-seg="' + name + '"] button').forEach(function (b) { b.classList.toggle("aktiv", b.getAttribute("data-wert") === wert); });
-  }
-  function markiereMarken() {
-    document.querySelectorAll('[data-seg="mark"] button').forEach(function (b) { b.classList.toggle("aktiv", !!Z[b.getAttribute("data-wert")]); });
   }
   function aufAktion(a, el) {
     if (a === "alle-signale") { alleSignale = !alleSignale; zeichne(true); }
@@ -604,6 +620,122 @@
     return h;
   }
 
+  // ---------- Tests: Wellen, Luecken, Trendlinien ----------
+  function hatLueckenTest(w) { return !!(w && w.kerzen && w.kerzen.test && Object.keys(w.kerzen.test).length); }
+  function hatTrendTest(w) { return !!(w && w.kerzen && w.kerzen.ttest && Object.keys(w.kerzen.ttest).length); }
+  function testsHtml(w) {
+    var wahl = [["wellen", "Wellen-Test"], ["luecken", "Lücken", !hatLueckenTest(w)], ["trend", "Trendlinien", !hatTrendTest(w)]];
+    var t = wahl.some(function (x) { return x[0] === Z.test && !x[2]; }) ? Z.test : "wellen";
+    return '<div class="werkzeuge">' + segment("test", wahl, t) + "</div>" + (t === "luecken" ? lueckenHtml(w) : t === "trend" ? trendHtml(w) : wellenHtml(w));
+  }
+  // Umschalter mit laengeren Texten: duerfen auf schmalen Handys zweizeilig werden
+  function segmentUmbruch(name, optionen, aktiv) { return segment(name, optionen, aktiv).replace('class="segment"', 'class="segment umbruch"'); }
+  var RASTER_REIHE = ["tag", "h4", "h1", "m5"];
+  function testKopf(spalten) {
+    return '<div class="karte dicht tabrahmen"><table class="t ltest"><thead><tr><th>Raster</th>' +
+      spalten.map(function (sp) { return '<th class="zahl">' + sp + "</th>"; }).join("") + "</tr></thead><tbody>";
+  }
+  var TEST_FUSS = "</tbody></table></div>";
+  function vorzeichen(x, stellen) {
+    var f = stellen ? new Intl.NumberFormat("de-DE", { minimumFractionDigits: stellen, maximumFractionDigits: stellen }) : null;
+    return (x > 0 ? "+" : x < 0 ? "−" : "±") + (f ? f.format(Math.abs(x)) : String(Math.abs(x)));
+  }
+  function anteilText(a, b, mindestens) { return b >= (mindestens || 1) ? Math.round(100 * a / b) + " %" : "–"; }
+  function alleWerteZahl(alle) { return Math.max.apply(null, Object.keys(alle).map(function (r) { return alle[r].werte || 0; })); }
+  var GEPRUEFT = "Geprüft über die gespeicherten Kerzen: Tag 3 Jahre, H4 3 Monate, H1 1 Monat, M5 3 Handelstage.";
+
+  function lueckenHtml(w) {
+    var test = w.kerzen.test, mitte = Z.lvar === "mitte", alle = D.lueckenAlle || {};
+    var zielRZahl = (test.tag || test.h1 || test.h4 || test.m5 || {}).zielR || 2, zielR = nf1.format(zielRZahl).replace(/,0$/, "");
+    function median(x) { return x == null ? "–" : nf1.format(x).replace(/,0$/, ""); }
+    function tabelleAbpraller(quelle) {
+      var h = testKopf(["Lücken", "Abpraller", "Vergl.", "Diff.", "erreicht", "geschl."]);
+      RASTER_REIHE.forEach(function (r) {
+        var x = quelle[r]; if (!x) return;
+        var genug = x.entschieden >= 5 && x.vEntschieden >= 5;
+        var diff = genug ? Math.round(100 * x.abpraller / x.entschieden) - Math.round(100 * x.vAbpraller / x.vEntschieden) : null;
+        h += "<tr><td>" + RASTER_NAME[r] + '</td><td class="zahl">' + x.anzahl + '</td><td class="zahl">' + anteilText(x.abpraller, x.entschieden, 5) +
+          '</td><td class="zahl">' + anteilText(x.vAbpraller, x.vEntschieden, 5) + '</td><td class="zahl ' + (diff == null ? "" : kl(diff)) + '">' + (diff == null ? "–" : vorzeichen(diff)) +
+          '</td><td class="zahl">' + anteilText(x.erreicht, x.anzahl) + '</td><td class="zahl">' + anteilText(x.geschlossen, x.anzahl) + "</td></tr>";
+      });
+      return h + TEST_FUSS;
+    }
+    function erwartung(ziele, stopps, r) { return ziele + stopps ? (r * ziele - stopps) / (ziele + stopps) : null; }
+    function tabelleMitte(quelle) {
+      var h = testKopf(["Trades", "Treffer", "Ø R", "Vergl.", "Diff.", "Stopp"]);
+      RASTER_REIHE.forEach(function (r) {
+        var q = quelle[r]; if (!q || !q.mitte || !q.mitte[Z.lstopp]) return;
+        var x = q.mitte[Z.lstopp], n = x.ziele + x.stopps, vn = x.vZiele + x.vStopps, genug = n >= 5 && vn >= 5;
+        var er = genug ? erwartung(x.ziele, x.stopps, q.zielR) : null, ver = genug ? erwartung(x.vZiele, x.vStopps, q.zielR) : null, diff = genug ? er - ver : null;
+        h += "<tr><td>" + RASTER_NAME[r] + '</td><td class="zahl">' + n + '</td><td class="zahl">' + anteilText(x.ziele, n, 5) +
+          '</td><td class="zahl ' + (er == null ? "" : kl(er)) + '">' + (er == null ? "–" : vorzeichen(er, 2)) +
+          '</td><td class="zahl">' + (ver == null ? "–" : vorzeichen(ver, 2)) + '</td><td class="zahl ' + (diff == null ? "" : kl(diff)) + '">' + (diff == null ? "–" : vorzeichen(diff, 2)) +
+          '</td><td class="zahl">' + (x.risiko == null ? "–" : nf2.format(x.risiko * 100) + " %") + "</td></tr>";
+      });
+      return h + TEST_FUSS;
+    }
+    var tabelle = mitte ? tabelleMitte : tabelleAbpraller;
+    var h = '<div class="werkzeuge">' + segmentUmbruch("lvar", [["abpraller", "Abpraller"], ["mitte", "Einstieg Mitte, Ziel " + zielR + "R"]], mitte ? "mitte" : "abpraller") +
+      (mitte ? segmentUmbruch("lstopp", [["kante", "Stopp an der Lückenkante"], ["kerze", "Stopp an der 1. Kerze"]], Z.lstopp) : "") + "</div>";
+    h += '<div class="klein testtext">' + (mitte
+      ? "Was ein Kauf in der Mitte jeder Fair Value Gap dieses Werts gebracht hätte: Stopp " +
+        (Z.lstopp === "kerze" ? "an der ersten der drei Kerzen (steigend ihr Tief, fallend ihr Hoch)" : "an der fernen Kante der Lücke") + ", Kursziel " + zielR + " mal das Risiko. "
+      : "Was nach den Fair Value Gaps dieses Werts geschah, gleiche Regel wie im Chart. ") + GEPRUEFT + "</div>";
+    h += tabelle(test);
+    if (Object.keys(alle).length) h += '<div class="vergleich">Alle deine Werte zusammen (' + alleWerteZahl(alle) + " Werte):</div>" + tabelle(alle);
+    if (mitte) {
+      var sofort = 0, stopps = 0;
+      Object.keys(alle).forEach(function (r) { var x = alle[r].mitte && alle[r].mitte[Z.lstopp]; if (x) { sofort += x.stoppsSofort; stopps += x.stopps; } });
+      h += '<details class="mehr"><summary>Was die Spalten bedeuten</summary><div class="klein spalten">' +
+        "<p><b>Trades</b>: Lücken, deren Mitte der Kurs später erreichte und bei denen bis heute Ziel oder Stopp fiel. <b>Treffer</b>: Anteil, der zuerst das Kursziel erreichte. Ohne Kosten trägt sich die Regel erst ab " + Math.round(100 / (1 + zielRZahl)) + " %.</p>" +
+        "<p><b>Ø R</b>: durchschnittliches Ergebnis je Trade in Vielfachen des Risikos (+" + zielR + " für ein Ziel, −1 für einen Stopp). <b>Vergl.</b>: dasselbe für zufällige Vergleichszonen gleicher Größe. <b>Diff.</b>: Ø R minus Vergleich.</p>" +
+        "<p><b>Stopp</b>: typischer Abstand vom Einstieg zum Stopp. Gebühr (1 € je Order) und Spread kommen dazu und wiegen bei kleinen Abständen schwer." +
+        (stopps ? " Über alle Werte fielen " + Math.round(100 * sofort / stopps) + " % der Stopps schon in der Kerze des Einstiegs" + (sofort / stopps >= 0.5 ? ": Der Abstand zum Stopp ist meist kleiner, als eine einzige Kerze schwankt." : ".") : "") + "</p></div></details>";
+      h += '<div class="meldung">Rückblick auf vergangene Kurse, keine Prognose. Erreicht dieselbe Kerze Einstieg und Stopp, zählt der Stopp; erreicht eine spätere Kerze Stopp und Ziel, ebenfalls. Fallende Lücken sind als Leerverkauf gerechnet, bei Trade Republic geht das nur über Derivate. Gebühren, Spread und Steuern fehlen. Unter 5 Trades steht „–“.</div>';
+    } else {
+      h += '<details class="mehr"><summary>Was die Spalten bedeuten</summary><div class="klein spalten">' +
+        "<p><b>Abpraller</b>: Von den erreichten Lücken, bei denen sich bis heute etwas entschieden hat, lief der Kurs danach mindestens eine Lückenhöhe in Richtung der Lücke weiter, bevor er sie ganz durchquerte.</p>" +
+        "<p><b>Vergl.</b>: dasselbe für gleich hohe Zonen an zufällig gewählten anderen Kerzen derselben Reihe. <b>Diff.</b>: Abpraller minus Vergleich in Prozentpunkten. Nahe null heißt: Die Lücken verhielten sich wie beliebige Zonen gleicher Größe.</p>" +
+        "<p><b>erreicht</b>: Der Kurs kam später in die Lücke zurück. <b>geschl.</b>: Die Lücke wurde später ganz durchquert.</p></div></details>";
+      h += '<div class="meldung">Rückblick auf vergangene Kurse, keine Prognose. Bei wenigen Lücken schwanken die Anteile stark; unter 5 entschiedenen Fällen steht „–“. Gebühren und Steuern fehlen.</div>';
+    }
+    return h;
+  }
+
+  function trendHtml(w) {
+    var T = D.trend || {}, zielR = nf1.format(T.zielR || 3).replace(/,0$/, ""), retest = T.retestMax || 20, v = Z.tvar, alle = D.trendAlle || {};
+    function tabelle(quelle) {
+      var h = testKopf(["Trades", "Treffer", "Ø R", "Vergl.", "Diff.", "Stopp"]);
+      RASTER_REIHE.forEach(function (r) {
+        var x = quelle[r] && quelle[r][v]; if (!x) return;
+        var n = x.trades, vn = x.vTrades, genug = n >= 5 && vn >= 5;
+        var er = genug ? x.summeR / n : null, ver = genug ? x.vSummeR / vn : null, diff = genug ? er - ver : null;
+        h += "<tr><td>" + RASTER_NAME[r] + '</td><td class="zahl">' + n + '</td><td class="zahl">' + anteilText(x.treffer, n, 5) +
+          '</td><td class="zahl ' + (er == null ? "" : kl(er)) + '">' + (er == null ? "–" : vorzeichen(er, 2)) +
+          '</td><td class="zahl">' + (ver == null ? "–" : vorzeichen(ver, 2)) + '</td><td class="zahl ' + (diff == null ? "" : kl(diff)) + '">' + (diff == null ? "–" : vorzeichen(diff, 2)) +
+          '</td><td class="zahl">' + (x.risiko == null ? "–" : nf2.format(x.risiko * 100) + " %") + "</td></tr>";
+      });
+      return h + TEST_FUSS;
+    }
+    var text = {
+      marke: "Strategie 1: Kauf, wenn der Kurs an eine Aufwärtstrendlinie zurückkommt, dort eine waagerechte Marke die Linie kreuzt (mindestens zwei frühere Hochs oder Tiefs auf dieser Höhe, darunter ein Hoch: früherer Widerstand, jetzt Unterstützung) und eine grüne Kerze über der Linie schließt. Einstieg zu ihrem Schluss, Stopp knapp unter ihr, Kursziel " + zielR + " mal das Risiko. ",
+      abprall: "Wie Strategie 1, aber ohne die Marke: jeder bestätigte Abprall an einer Trendlinie. Der Vergleich mit „Abprall an Marke“ zeigt, ob die Marke etwas bringt. ",
+      ausbruch: "Strategie 2: Eine Abwärtstrendlinie wird nach oben gebrochen, der Körper der Ausbruchskerze ist die Retest-Zone. Kauf, wenn der Kurs die Zone erst nach oben verlässt, dann zurückkommt und eine grüne Kerze über der Zone schließt (höchstens " + retest + " Kerzen nach dem Ausbruch). Stopp knapp unter der Zone. Je die Hälfte wird an den beiden jüngsten Berührungspunkten der Linie verkauft, nach dem ersten Ziel rückt der Stopp auf den Einstieg. "
+    }[v];
+    var h = '<div class="werkzeuge">' + segmentUmbruch("tvar", [["marke", "Abprall an Marke"], ["abprall", "Jeder Abprall"], ["ausbruch", "Ausbruch und Retest"]], v) + "</div>";
+    h += '<div class="klein testtext">' + text + (v === "ausbruch" ? "Gebrochene Aufwärtslinien" : "An Abwärtstrendlinien") + " spiegelbildlich als Leerverkauf. Linien und Regeln wie im Chart. " + GEPRUEFT + "</div>";
+    h += tabelle(w.kerzen.ttest);
+    if (Object.keys(alle).length) h += '<div class="vergleich">Alle deine Werte zusammen (' + alleWerteZahl(alle) + " Werte):</div>" + tabelle(alle);
+    h += '<details class="mehr"><summary>Was die Spalten bedeuten</summary><div class="klein spalten">' +
+      "<p><b>Trades</b>: abgeschlossene Trades, bei denen bis heute Ziel oder Stopp fiel. <b>Treffer</b>: Anteil mit Gewinn" +
+      (v === "ausbruch" ? "; dazu zählt auch ein Trade, der das erste Ziel erreichte und danach am Einstieg ausgestoppt wurde.</p>"
+        : ". Bei einem Kursziel von " + zielR + " mal dem Risiko trägt sich die Regel ohne Kosten ab " + Math.round(100 / (1 + (T.zielR || 3))) + " %.</p>") +
+      "<p><b>Ø R</b>: durchschnittliches Ergebnis je Trade in Vielfachen des Risikos (−1 ist ein voller Stopp). <b>Vergl.</b>: dasselbe für zufällig gewählte Kerzen derselben Farbe, mit gleichem Abstand zum Stopp und gleichen Zielen; der Unterschied ist nur der Ort. <b>Diff.</b>: Ø R minus Vergleich. Nahe null heißt: Die Trendlinie war kein besserer Einstieg als eine beliebige Kerze.</p>" +
+      "<p><b>Stopp</b>: typischer Abstand vom Einstieg zum Stopp. Gebühr (1 € je Order) und Spread kommen dazu und wiegen bei kleinen Abständen schwer.</p></div></details>";
+    h += '<div class="meldung">Rückblick auf vergangene Kurse, keine Prognose. Eine Linie zählt erst ab der Kerze, die ihren dritten Berührungspunkt bestätigt. Erreicht eine Kerze nach dem Einstieg Stopp und Ziel, zählt der Stopp. Je Richtung läuft höchstens ein Trade zur selben Zeit. Leerverkäufe gehen bei Trade Republic nur über Derivate. Gebühren, Spread und Steuern fehlen. Unter 5 Trades steht „–“.</div>';
+    return h;
+  }
+
   // ---------- Chart ----------
   var MONATE_KURZ = ["Jan", "Feb", "Mär", "Apr", "Mai", "Jun", "Jul", "Aug", "Sep", "Okt", "Nov", "Dez"];
   function schoeneSchritte(lo, hi, n) {
@@ -611,58 +743,203 @@
     return (f < 1.5 ? 1 : f < 3 ? 2 : f < 7 ? 5 : 10) * p;
   }
   function addTage(iso, n) { return new Date(Date.parse(iso) + n * 864e5).toISOString().slice(0, 10); }
-  function chartDaten(w) {
-    if (!w.serie || w.serie.length < 2) return null;
-    var tage = ZR[Z.zr], ende = w.serie[w.serie.length - 1][0], grenze = addTage(ende, -tage);
-    var kerze = Z.dar === "kerze" && !!w.kerzen, woche = false, punkte;
-    function ab(l) { return l.filter(function (p) { return p[0] >= grenze; }); }
-    if (kerze) { woche = tage > ZR["6M"]; punkte = ab(woche ? w.kerzen.woche : w.kerzen.tag); }
-    else if (tage > 365 && w.kerzen && w.kerzen.woche.length) { woche = true; punkte = ab(w.kerzen.woche).map(function (p) { return [p[0], p[4]]; }); }
-    else punkte = ab(w.serie);
-    return { kerze: kerze, woche: woche, punkte: punkte, grenze: grenze };
+  function hatRaster(w, r) { return !!(w && w.kerzen && w.kerzen[r] && w.kerzen[r].length >= 2); }
+  // Raster, das der Chart tatsaechlich zeigt: das gewaehlte, wenn der Wert Kerzen dafuer hat, sonst Tag
+  function rasterVon(w) {
+    if (Z.dar !== "kerze" || !w || !w.kerzen) return "tag";
+    return Z.raster !== "tag" && hatRaster(w, Z.raster) ? Z.raster : "tag";
   }
-  function achsenTicks(t0, t1, zr, B) {
+  function zriTage(r) { for (var i = 0; i < ZRI[r].length; i++) if (ZRI[r][i][0] === Z.zri[r]) return ZRI[r][i][1]; return ZRI[r][0][1]; }
+  function ersterAb(liste, ab) { var i = 0; while (i < liste.length && liste[i][0] < ab) i++; return i; }
+  // Die ganze Reihe steht zum Verschieben bereit ("alle"); gezeigt wird zunaechst ab dem gewaehlten Zeitraum.
+  // Kerzen: Tageskerzen bis 6 Monate, Wochenkerzen darueber. Linie: Tagesschluss bis 1 Jahr, Wochenschluss bei 3 Jahren.
+  function chartDaten(w) {
+    var r = rasterVon(w);
+    if (r !== "tag") {
+      // Kerzen im Tagesverlauf: die letzten n Handelstage, ohne Luecken fuer Naechte und Wochenenden
+      var liste = w.kerzen[r], n = zriTage(r), tage = [];
+      for (var i = liste.length - 1; i >= 0 && tage.length <= n; i--) { var d = liste[i][0].slice(0, 10); if (tage[tage.length - 1] !== d) tage.push(d); }
+      var ab = tage.length > n ? tage[n - 1] : "";
+      return { kerze: true, intra: r, woche: false, alle: liste, start: ersterAb(liste, ab), tageDa: Math.min(n, tage.length), tageGewollt: n };
+    }
+    if (!w.serie || w.serie.length < 2) return null;
+    var tg = ZR[Z.zr], ende = w.serie[w.serie.length - 1][0], grenze = addTage(ende, -tg);
+    var kerze = Z.dar === "kerze" && !!w.kerzen, woche = false, alle;
+    if (kerze) { woche = tg > ZR["6M"]; alle = woche ? w.kerzen.woche : w.kerzen.tag; }
+    else if (tg > 365 && w.kerzen && w.kerzen.woche.length) { woche = true; alle = w.kerzen.woche.map(function (p) { return [p[0], p[4]]; }); }
+    else alle = w.serie;
+    return { kerze: kerze, woche: woche, alle: alle, start: ersterAb(alle, grenze), grenze: grenze };
+  }
+
+  // Gleitende Durchschnitte: Tag und Linie 50 und 200 Handelstage, Wochen 10 und 40 Wochen (etwa dasselbe),
+  // Kerzen im Tagesverlauf 50 und 200 Kerzen des Rasters. "vor" sind die Schlusskurse vor der Serie.
+  var MA = { tag: [50, 200], woche: [10, 40], intra: [50, 200] };
+  function gleitend(werte, laenge) {
+    var aus = new Array(werte.length), summe = 0;
+    for (var i = 0; i < werte.length; i++) {
+      summe += werte[i];
+      if (i >= laenge) summe -= werte[i - laenge];
+      aus[i] = i >= laenge - 1 ? summe / laenge : null;
+    }
+    return aus;
+  }
+  function durchschnitte(w, cd) {
+    var art = cd.intra ? "intra" : cd.woche ? "woche" : "tag", L = MA[art], werte;
+    if (art === "intra") {
+      var s = cd.alle.map(function (p) { return p[4]; });
+      werte = L.map(function (l) { return gleitend(s, l).slice(cd.versatz, cd.versatz + cd.punkte.length); });
+    } else {
+      var daten, kurse;
+      if (art === "woche") { daten = w.kerzen.woche.map(function (p) { return p[0]; }); kurse = w.kerzen.woche.map(function (p) { return p[4]; }); }
+      else {
+        var vor = w.vor || [];
+        daten = vor.map(function () { return null; }).concat(w.serie.map(function (p) { return p[0]; }));
+        kurse = vor.concat(w.serie.map(function (p) { return p[1]; }));
+      }
+      werte = L.map(function (l) {
+        var g = gleitend(kurse, l), je = {};
+        daten.forEach(function (d, i) { if (d) je[d] = g[i]; });
+        return cd.punkte.map(function (p) { return je[p[0]] == null ? null : je[p[0]]; });
+      });
+    }
+    return { art: art, laengen: L, werte: werte };
+  }
+  function maName(art, l) { return "Ø " + l + (art === "woche" ? " Wochen" : art === "intra" ? " Kerzen" : " Tage"); }
+  var nfMenge = new Intl.NumberFormat("de-DE", { maximumFractionDigits: 1 });
+  function menge(v) { return v >= 1e6 ? nfMenge.format(v / 1e6) + " Mio." : v >= 1e4 ? nfMenge.format(v / 1e3) + " Tsd." : nf4.format(v); }
+
+  function achsenTicks(t0, t1, art, B) {
     var res = [], maxN = Math.max(2, Math.floor((B - 60) / 54));
-    if (zr === "1M") {
+    if (art === "1M") {
       var d = new Date(t0), add = (8 - d.getUTCDay()) % 7;
       for (var t = t0 + add * 864e5; t <= t1; t += 7 * 864e5) { var dd = new Date(t); res.push({ t: t, text: String(dd.getUTCDate()).padStart(2, "0") + "." + String(dd.getUTCMonth() + 1).padStart(2, "0") + "." }); }
     } else {
-      var a = new Date(t0), m = Date.UTC(a.getUTCFullYear(), a.getUTCMonth() + (a.getUTCDate() > 1 ? 1 : 0), 1), schritt = zr === "3J" ? 3 : 1;
+      var a = new Date(t0), m = Date.UTC(a.getUTCFullYear(), a.getUTCMonth() + (a.getUTCDate() > 1 ? 1 : 0), 1), schritt = art === "3J" ? 3 : 1;
       while (m <= t1) {
         var dm = new Date(m);
-        if (dm.getUTCMonth() % schritt === 0) res.push({ t: m, text: MONATE_KURZ[dm.getUTCMonth()] + (zr === "3J" || dm.getUTCMonth() === 0 ? " " + String(dm.getUTCFullYear()).slice(2) : "") });
+        if (dm.getUTCMonth() % schritt === 0) res.push({ t: m, text: MONATE_KURZ[dm.getUTCMonth()] + (art === "3J" || dm.getUTCMonth() === 0 ? " " + String(dm.getUTCFullYear()).slice(2) : "") });
         m = Date.UTC(dm.getUTCFullYear(), dm.getUTCMonth() + 1, 1);
       }
     }
     var k = Math.ceil(res.length / maxN);
     return k > 1 ? res.filter(function (_, i) { return i % k === 0; }) : res;
   }
+  function intraTicks(punkte, xi, B) {
+    var res = [], maxN = Math.max(2, Math.floor((B - 60) / 54)), starts = [];
+    punkte.forEach(function (p, i) { if (i === 0 || p[0].slice(0, 10) !== punkte[i - 1][0].slice(0, 10)) starts.push(i); });
+    function tagText(iso) { return iso.slice(8, 10) + "." + iso.slice(5, 7) + "."; }
+    if (starts.length <= 2) {
+      punkte.forEach(function (p, i) {
+        if (starts.indexOf(i) >= 0) res.push({ x: xi(i), text: tagText(p[0]) });
+        else if (p[0].slice(11, 13) !== punkte[i - 1][0].slice(11, 13)) res.push({ x: xi(i), text: p[0].slice(11, 16) });
+      });
+    } else starts.forEach(function (i) { res.push({ x: xi(i), text: tagText(punkte[i][0]) }); });
+    var k = Math.ceil(res.length / maxN);
+    return k > 1 ? res.filter(function (_, i) { return i % k === 0; }) : res;
+  }
+  function wochentag(iso) { return ["So", "Mo", "Di", "Mi", "Do", "Fr", "Sa"][new Date(iso.slice(0, 10) + "T12:00:00Z").getUTCDay()]; }
+  function standDe(s) { return s ? datumDe(s.slice(0, 10)) + ", " + s.slice(11, 16) + " Uhr" : "unbekannt"; }
+
+  // Bedienleisten ueber dem Chart: Darstellung und Raster in einer Zeile, Zeitraum, Schalter zum Einblenden
+  function chartLeistenHtml(w) {
+    var kerzeAn = Z.dar === "kerze" && !!(w && w.kerzen), r = rasterVon(w);
+    var satz = r === "tag" ? Object.keys(ZR) : ZRI[r].map(function (e) { return e[0]; });
+    var h = segment("dar", [["linie", "Linie"], ["tag", "Kerzen", !(w && w.kerzen)], ["h4", "H4", !hatRaster(w, "h4")], ["h1", "H1", !hatRaster(w, "h1")], ["m5", "M5", !hatRaster(w, "m5")]],
+      kerzeAn ? r : "linie");
+    h += segment("zr", satz.map(function (z) { return [z, z]; }), r === "tag" ? Z.zr : Z.zri[r]);
+    var k = w && w.kerzen, wocheAn = kerzeAn && r === "tag" && ZR[Z.zr] > ZR["6M"];
+    var volListe = kerzeAn ? (r !== "tag" ? k[r] : wocheAn ? k.woche : k.tag) : null;
+    var volDa = !!(volListe && volListe.some(function (p) { return p[5] != null; }));
+    var knoepfe = [["ma", "Ø 50/200", !(w && w.serie && w.serie.length > 1)]];
+    if (kerzeAn) knoepfe.push(["vol", "Volumen", !volDa]);
+    knoepfe.push(["hl", "Hochs/Tiefs", r !== "tag" && !k["hl_" + r]], ["fvg", "Fair Value Gaps", !k]);
+    if (r !== "tag") knoepfe.push(["fvgtag", "Tages-Lücken", !(k && k.fvg)]);
+    knoepfe.push(["tl", "Trendlinien", !(k && k.linien && k.linien[r] && k.linien[r].length)]);
+    h += '<div class="marken" role="group" aria-label="Einblenden" data-seg="mark">' + knoepfe.map(function (b) {
+      var an = !b[2] && !!Z[b[0]];
+      return '<button type="button" data-wert="' + b[0] + '" aria-pressed="' + an + '"' + (an ? ' class="aktiv"' : "") + (b[2] ? " disabled" : "") + ">" + b[1] + "</button>";
+    }).join("") + "</div>";
+    return h;
+  }
+
+  // Ausschnitt (Zoomen und Verschieben): gilt, bis Wert, Raster, Darstellung oder Zeitraum wechseln.
+  // tipBei/tipWeg zeigen und verbergen den Kurs an einer Stelle, gesetzt vom zuletzt gezeichneten Chart.
+  var ausschnitt = null, chartGeo = null, tipBei = null, tipWeg = null, plan = 0;
   function zeichneChart(w) {
-    var chartEl = $("chart"); if (!chartEl || !w) return;
-    chartEl.innerHTML = "";
+    var chartEl = $("chart"), leisten = $("charttools"); if (!chartEl || !w) return;
+    var lh = chartLeistenHtml(w);
+    if (leisten._html !== lh) { leisten.innerHTML = lh; leisten._html = lh; }
+    chartEl.innerHTML = ""; tipBei = tipWeg = null; chartGeo = null;
     var cd = chartDaten(w), noten = [];
+    if (Z.dar === "kerze" && w.kerzen && Z.raster !== "tag" && rasterVon(w) === "tag") noten.push("Für diesen Wert liegen keine " + RASTER_TEXT[Z.raster] + " vor, gezeigt sind Tageskerzen.");
+    if (cd) {
+      var schl = [w.id, cd.intra || (cd.woche ? "woche" : "tag"), cd.kerze ? "kerze" : "linie", cd.intra ? Z.zri[cd.intra] : Z.zr, cd.alle.length].join("|");
+      if (!ausschnitt || ausschnitt.schl !== schl) ausschnitt = { schl: schl, fa: cd.start, fb: cd.alle.length, gezoomt: false };
+      var za = Math.max(0, Math.round(ausschnitt.fa)), ze = Math.min(cd.alle.length, Math.round(ausschnitt.fb));
+      cd.punkte = cd.alle.slice(za, ze); cd.versatz = za;
+    }
     if (!cd || cd.punkte.length < 2) {
       chartEl.innerHTML = '<div class="leer">' + (cd ? "Für diesen Zeitraum liegen zu wenige Kurse vor." : "Keine Kursdaten für diesen Wert.") + "</div>";
-      $("legende").innerHTML = ""; $("chartnotiz").textContent = ""; return;
+      $("legende").innerHTML = ""; $("chartnotiz").textContent = noten.join(" "); return;
     }
-    var punkte = cd.punkte, kerze = cd.kerze;
+    var punkte = cd.punkte, kerze = cd.kerze, intra = cd.intra || null, n = punkte.length;
+    chartEl.setAttribute("aria-label", "Kursverlauf " + (intra ? RASTER_NAME[intra] + " " + Z.zri[intra] : Z.zr) + (kerze ? " als Kerzen" : " als Linie"));
     var B = chartEl.clientWidth || 320, H = chartEl.clientHeight || 240;
     var R = { l: 2, r: 50, o: 10, u: 24 }, plotB = B - R.l - R.r;
-    var t0 = Date.parse(punkte[0][0]), t1 = Date.parse(punkte[punkte.length - 1][0]);
-    if (t0 - Date.parse(cd.grenze) > 12 * 864e5) noten.push("Kurse liegen erst ab " + datumDe(punkte[0][0]) + " vor.");
+    chartGeo = { l: R.l, b: plotB, max: cd.alle.length };
+    var gezoomt = ausschnitt.gezoomt;
+    // Volumen: eigener Streifen unter dem Kurs; U ist die Unterkante des Kursbereichs
+    var volZeigen = kerze && Z.vol && punkte.some(function (p) { return p[5] != null; });
+    var VH = volZeigen ? Math.round((H - R.o - R.u) * 0.2) : 0, U = H - R.u - (VH ? VH + 8 : 0);
+    var t0 = intra ? 0 : Date.parse(punkte[0][0]), t1 = intra ? 1 : Date.parse(punkte[n - 1][0]);
+    if (intra) {
+      if (cd.tageDa < cd.tageGewollt && !gezoomt) noten.push(RASTER_TEXT[intra] + " liegen nur für " + (cd.tageDa === 1 ? "einen Handelstag" : cd.tageDa + " Handelstage") + " vor.");
+      noten.push(RASTER_TEXT[intra] + " vom Lauf am " + standDe(w.kerzen.stand && w.kerzen.stand[intra]) + ", deutsche Zeit.");
+      // Wenig Umsatz: Abschnitte ohne Handel haben keine Kerze (gezaehlt gegen die moeglichen Kerzen je Tag)
+      var schrittMin = { m5: 5, h1: 60 }[intra];
+      if (schrittMin) {
+        var moeglich = 0, tagAnfang = 0;
+        var minuten = function (p) { return +p[0].slice(11, 13) * 60 + +p[0].slice(14, 16); };
+        punkte.forEach(function (p, i) {
+          if (i === 0 || p[0].slice(0, 10) !== punkte[i - 1][0].slice(0, 10)) tagAnfang = minuten(p);
+          if (i === n - 1 || p[0].slice(0, 10) !== punkte[i + 1][0].slice(0, 10)) moeglich += Math.round((minuten(p) - tagAnfang) / schrittMin) + 1;
+        });
+        if (n < moeglich * 0.5) noten.push("Wenig Umsatz an dieser Börse: In vielen Abschnitten gab es keinen Handel und damit keine Kerze.");
+      }
+    } else if (!gezoomt && Date.parse(punkte[0][0]) - Date.parse(cd.grenze) > 12 * 864e5) noten.push("Kurse liegen erst ab " + datumDe(punkte[0][0]) + " vor.");
     var lo = Infinity, hi = -Infinity;
     punkte.forEach(function (p) { var a = kerze ? p[3] : p[1], b = kerze ? p[2] : p[1]; if (a < lo) lo = a; if (b > hi) hi = b; });
-    var wenden = Z.hl ? (w.wenden || []).filter(function (p) { var t = Date.parse(p[0]); return t >= t0 && t <= t1; }) : [];
-    wenden.forEach(function (p) { lo = Math.min(lo, p[1]); hi = Math.max(hi, p[1]); });   // Wochenkurse treffen das Extrem nicht immer
+    // Bestaetigte Hochs und Tiefs: bei Tag aus den Schlusskursen der ganzen Historie, sonst aus dem Raster
+    var wenden = [], kerzeNr = {};
+    if (Z.hl && intra) {
+      punkte.forEach(function (p, i) { kerzeNr[p[0]] = i; });
+      wenden = (w.kerzen["hl_" + intra] || []).filter(function (p) { return kerzeNr[p[0]] != null; });
+    } else if (Z.hl) wenden = (w.wenden || []).filter(function (p) { var t = Date.parse(p[0]); return t >= t0 && t <= t1; });
+    if (!intra) wenden.forEach(function (p) { lo = Math.min(lo, p[1]); hi = Math.max(hi, p[1]); });   // Wochenkurse treffen das Extrem nicht immer
     var spanne = hi - lo || hi * 0.02 || 1;
     function nah(v) { return v != null && v >= lo - spanne * 0.5 && v <= hi + spanne * 0.5; }
-    var breit = Z.zr === "1J" || Z.zr === "3J";
+    var breit = !intra && (Z.zr === "1J" || Z.zr === "3J");
     var medians = [[w.medTief, "übl. Tief"], [w.medHoch, "übl. Hoch"]].filter(function (m) { return m[0] != null && (breit || nah(m[0])); });
     medians.forEach(function (m) { lo = Math.min(lo, m[0]); hi = Math.max(hi, m[0]); });
     function imZeitraum(k) { var t = Date.parse(k.datum); return t >= t0 - 864e5 && t <= t1 + 864e5; }
-    var trades = [], ausserhalb = 0;
-    (w.kaeufe || []).forEach(function (k) { if (imZeitraum(k)) trades.push({ k: k, kauf: true }); });
-    (w.verkaeufe || []).forEach(function (k) { if (imZeitraum(k)) trades.push({ k: k, kauf: false }); });
+    var trades = [];
+    if (intra) {
+      // Trade an die Kerze, in deren Zeitspanne er faellt; vor Handelsbeginn an die erste, danach an die letzte des Tages
+      var tagSpanne = {};
+      punkte.forEach(function (p, i) { var d = p[0].slice(0, 10); if (!tagSpanne[d]) tagSpanne[d] = [i, i]; else tagSpanne[d][1] = i; });
+      var kerzeFuer = function (k) {
+        if (!k.zeit) return -1;
+        var sp = tagSpanne[k.zeit.slice(0, 10)]; if (!sp) return -1;
+        var j = sp[0]; for (var i = sp[0]; i <= sp[1]; i++) if (punkte[i][0] <= k.zeit) j = i;
+        return j;
+      };
+      (w.kaeufe || []).forEach(function (k) { var i = kerzeFuer(k); if (i >= 0) trades.push({ k: k, kauf: true, i: i }); });
+      (w.verkaeufe || []).forEach(function (k) { var i = kerzeFuer(k); if (i >= 0) trades.push({ k: k, kauf: false, i: i }); });
+    } else {
+      (w.kaeufe || []).forEach(function (k) { if (imZeitraum(k)) trades.push({ k: k, kauf: true }); });
+      (w.verkaeufe || []).forEach(function (k) { if (imZeitraum(k)) trades.push({ k: k, kauf: false }); });
+    }
+    var alleTrades = trades.slice(), ausserhalb = 0;
     trades = trades.filter(function (tr) {
       if (tr.k.kurs >= lo - spanne * 0.6 && tr.k.kurs <= hi + spanne * 0.6) { lo = Math.min(lo, tr.k.kurs); hi = Math.max(hi, tr.k.kurs); return true; }
       ausserhalb++; return false;
@@ -673,62 +950,140 @@
     else if (zielKurs != null && hat(w)) noten.push("Zielkurs " + nf2.format(zielKurs) + " liegt außerhalb der Kursachse.");
     var pad = (hi - lo) * (wenden.length ? 0.13 : 0.06) || 1; lo -= pad; hi += pad;   // Platz fuer Dreieck und Kurs
     function x(d) { return R.l + (Date.parse(d) - t0) / Math.max(1, t1 - t0) * plotB; }
-    function y(v) { return R.o + (1 - (v - lo) / (hi - lo)) * (H - R.o - R.u); }
+    function xi(i) { return R.l + (i + 0.5) / n * plotB; }
+    function y(v) { return R.o + (1 - (v - lo) / (hi - lo)) * (U - R.o); }
+    var spanTage = Math.max(1, (t1 - t0) / 864e5), proKerze = cd.woche ? 7 : 1.4;
+    var kb = Math.max(1, Math.min(14, (intra ? plotB / n : plotB / Math.max(1, spanTage / proKerze)) * 0.68));
     var svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
     svg.setAttribute("width", B); svg.setAttribute("height", H);
     var s = "", schritt = schoeneSchritte(lo, hi, 4);
     for (var v = Math.ceil(lo / schritt) * schritt; v <= hi; v += schritt) {
+      if (y(v) > U + 0.5) continue;
       s += '<line x1="' + R.l + '" x2="' + (B - R.r) + '" y1="' + y(v).toFixed(1) + '" y2="' + y(v).toFixed(1) + '" stroke="var(--linie)"/>' +
         '<text x="' + (B - R.r + 6) + '" y="' + (y(v) + 4).toFixed(1) + '" font-size="11" fill="var(--ink3)" style="font-variant-numeric:tabular-nums">' + nf2.format(v) + "</text>";
     }
-    achsenTicks(t0, t1, Z.zr, B).forEach(function (tk) {
-      var xm = R.l + (tk.t - t0) / Math.max(1, t1 - t0) * plotB;
+    if (intra && n / Math.max(1, cd.tageDa) >= 5) {
+      // Trennlinien zwischen den Handelstagen (nicht bei H4, dort waeren es zu viele)
+      punkte.forEach(function (p, i) {
+        if (i === 0 || p[0].slice(0, 10) === punkte[i - 1][0].slice(0, 10)) return;
+        var xt = (xi(i) - plotB / n / 2).toFixed(1);
+        s += '<line x1="' + xt + '" x2="' + xt + '" y1="' + R.o + '" y2="' + (H - R.u) + '" stroke="var(--linie)"/>';
+      });
+    }
+    // Beschriftung der Zeitachse nach der gezeigten Spanne (beim Zoomen aendert sie sich)
+    (intra ? intraTicks(punkte, xi, B) : achsenTicks(t0, t1, spanTage <= 45 ? "1M" : spanTage <= 800 ? "6M" : "3J", B)).forEach(function (tk) {
+      var xm = tk.x != null ? tk.x : R.l + (tk.t - t0) / Math.max(1, t1 - t0) * plotB;
+      var anker = xm < R.l + 20 ? "start" : "middle";
       s += '<line x1="' + xm.toFixed(1) + '" x2="' + xm.toFixed(1) + '" y1="' + (H - R.u) + '" y2="' + (H - R.u + 4) + '" stroke="var(--achse)"/>' +
-        '<text x="' + xm.toFixed(1) + '" y="' + (H - 6) + '" font-size="11" text-anchor="middle" fill="var(--ink3)">' + tk.text + "</text>";
+        '<text x="' + (anker === "start" ? R.l : xm).toFixed(1) + '" y="' + (H - 6) + '" font-size="11" text-anchor="' + anker + '" fill="var(--ink3)">' + tk.text + "</text>";
     });
     s += '<line x1="' + R.l + '" x2="' + (B - R.r) + '" y1="' + (H - R.u) + '" y2="' + (H - R.u) + '" stroke="var(--achse)"/>';
     medians.forEach(function (p) {
       s += '<line x1="' + R.l + '" x2="' + (B - R.r) + '" y1="' + y(p[0]).toFixed(1) + '" y2="' + y(p[0]).toFixed(1) + '" stroke="var(--ink3)" stroke-dasharray="3 4"/>' +
         '<text x="' + (R.l + 4) + '" y="' + (y(p[0]) - 5).toFixed(1) + '" font-size="11" fill="var(--ink2)">' + p[1] + " " + nf2.format(p[0]) + "</text>";
     });
-    // Offene Fair Value Gaps: Band von der mittleren Kerze bis zum rechten Rand, unter dem Kurs
-    var fvgSichtbar = 0;
-    if (Z.fvg && w.kerzen && w.kerzen.fvg) {
-      w.kerzen.fvg.forEach(function (g) {
-        if (Date.parse(g.von) > t1) return;
-        var x1 = Math.max(R.l, x(g.von)), x2 = B - R.r;
-        var y1 = Math.max(R.o, y(g.oben)), y2 = Math.min(H - R.u, y(g.unten));
-        if (y2 - y1 < 1 || x2 <= x1) return;
-        var farbe = g.typ === "steigend" ? "var(--plus)" : "var(--minus)";
-        fvgSichtbar++;
-        s += '<rect x="' + x1.toFixed(1) + '" y="' + y1.toFixed(1) + '" width="' + (x2 - x1).toFixed(1) + '" height="' + (y2 - y1).toFixed(1) +
-          '" fill="' + farbe + '" fill-opacity="0.13" stroke="' + farbe + '" stroke-opacity="0.45" stroke-width="1"/>';
+    // Offene Fair Value Gaps: Band von der mittleren Kerze bis zum rechten Rand, hinter dem Kurs.
+    // tag: Luecken aus Tageskerzen im Tagesverlauf (gestrichelt). Begann die Luecke frueher, beginnt das Band links.
+    var fvgSichtbar = 0, fvgTagSichtbar = 0, fvgListe = !w.kerzen ? null : intra ? w.kerzen["fvg_" + intra] : w.kerzen.fvg;
+    function luecke(g, tag) {
+      var x1, x2 = B - R.r;
+      if (intra) {
+        if (g.von > punkte[n - 1][0]) return false;
+        var j = 0; while (j < n && punkte[j][0] < g.von) j++;
+        x1 = j === 0 && punkte[0][0] > g.von ? R.l : xi(j);
+      } else {
+        if (Date.parse(g.von) > t1) return false;
+        x1 = Math.max(R.l, x(g.von));
+      }
+      var y1 = Math.max(R.o, y(g.oben)), y2 = Math.min(U, y(g.unten));
+      if (y2 - y1 < 1 || x2 <= x1) return false;
+      var farbe = g.typ === "steigend" ? "var(--plus)" : "var(--minus)";
+      s += '<rect x="' + x1.toFixed(1) + '" y="' + y1.toFixed(1) + '" width="' + (x2 - x1).toFixed(1) + '" height="' + (y2 - y1).toFixed(1) +
+        '" fill="' + farbe + '" fill-opacity="' + (tag ? "0.06" : "0.13") + '" stroke="' + farbe + '" stroke-opacity="' + (tag ? "0.7" : "0.45") + '" stroke-width="1"' + (tag ? ' stroke-dasharray="5 3"' : "") + "/>";
+      return true;
+    }
+    if (intra && Z.fvgtag && w.kerzen.fvg) w.kerzen.fvg.forEach(function (g) { if (luecke(g, true)) fvgTagSichtbar++; });
+    if (Z.fvg && fvgListe) fvgListe.forEach(function (g) { if (luecke(g, false)) fvgSichtbar++; });
+    s += '<defs><clipPath id="preis-rahmen"><rect x="' + R.l + '" y="' + R.o + '" width="' + plotB + '" height="' + (U - R.o) + '"/></clipPath></defs>';
+    if (VH) {
+      // Volumen: Balken in der Farbe der Kerze, Hoehe im Verhaeltnis zum groessten im Ausschnitt
+      var vmax = 0, vy0 = H - R.u;
+      punkte.forEach(function (p) { if (p[5] > vmax) vmax = p[5]; });
+      s += '<line x1="' + R.l + '" x2="' + (B - R.r) + '" y1="' + (vy0 - VH - 4) + '" y2="' + (vy0 - VH - 4) + '" stroke="var(--linie)"/>' +
+        '<text x="' + (R.l + 2) + '" y="' + (vy0 - VH + 7) + '" font-size="10" fill="var(--ink3)">Volumen</text>' +
+        '<text x="' + (B - R.r + 6) + '" y="' + (vy0 - VH + 7) + '" font-size="10" fill="var(--ink3)">' + (vmax ? menge(vmax) : "") + "</text>";
+      if (vmax) punkte.forEach(function (p, i) {
+        if (p[5] == null) return;
+        var cx = intra ? xi(i) : x(p[0]), hv = Math.max(0.5, p[5] / vmax * VH);
+        s += '<rect x="' + (cx - kb / 2).toFixed(1) + '" y="' + (vy0 - hv).toFixed(1) + '" width="' + kb.toFixed(1) + '" height="' + hv.toFixed(1) +
+          '" fill="' + (p[4] >= p[1] ? "var(--plus)" : "var(--minus)") + '" fill-opacity="0.4"/>';
       });
     }
     if (kerze) {
-      var spanTage = Math.max(1, (t1 - t0) / 864e5), proKerze = cd.woche ? 7 : 1.4;
-      var kb = Math.max(1, Math.min(14, plotB / Math.max(1, spanTage / proKerze) * 0.68));
-      punkte.forEach(function (p) {
-        var cx = x(p[0]), farbe = p[4] >= p[1] ? "var(--plus)" : "var(--minus)";
+      punkte.forEach(function (p, i) {
+        var cx = intra ? xi(i) : x(p[0]), farbe = p[4] >= p[1] ? "var(--plus)" : "var(--minus)";
         var oben = y(Math.max(p[1], p[4])), unten = y(Math.min(p[1], p[4]));
         s += '<line x1="' + cx.toFixed(1) + '" x2="' + cx.toFixed(1) + '" y1="' + y(p[2]).toFixed(1) + '" y2="' + y(p[3]).toFixed(1) + '" stroke="' + farbe + '"/>' +
           '<rect x="' + (cx - kb / 2).toFixed(1) + '" y="' + oben.toFixed(1) + '" width="' + kb.toFixed(1) + '" height="' + Math.max(1, unten - oben).toFixed(1) + '" fill="' + farbe + '"/>';
       });
     } else {
       var pfad = punkte.map(function (p, i) { return (i ? "L" : "M") + x(p[0]).toFixed(1) + "," + y(p[1]).toFixed(1); }).join("");
-      s += '<path d="' + pfad + "L" + x(punkte[punkte.length - 1][0]).toFixed(1) + "," + (H - R.u) + "L" + x(punkte[0][0]).toFixed(1) + "," + (H - R.u) + 'Z" fill="var(--serie-weich)"/>' +
+      s += '<path d="' + pfad + "L" + x(punkte[n - 1][0]).toFixed(1) + "," + U + "L" + x(punkte[0][0]).toFixed(1) + "," + U + 'Z" fill="var(--serie-weich)"/>' +
         '<path d="' + pfad + '" fill="none" stroke="var(--serie)" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>';
     }
-    // Bestaetigte Hochs (▼) und Tiefs (▲); Kurse daneben nur bei wenigen Punkten, sonst beim Antippen
+    // Gleitende Durchschnitte: Linie nur, wo genug Kurse davor liegen
+    var ma = Z.ma ? durchschnitte(w, cd) : null, maSichtbar = [];
+    if (ma) {
+      var maInhalt = "";
+      ma.werte.forEach(function (reihe, k) {
+        var d = "", offen = false;
+        reihe.forEach(function (v, i) {
+          if (v == null) { offen = false; return; }
+          d += (offen ? "L" : "M") + (intra ? xi(i) : x(punkte[i][0])).toFixed(1) + "," + y(v).toFixed(1); offen = true;
+        });
+        if (d) { maInhalt += '<path d="' + d + '" fill="none" stroke="var(--' + (k ? "malang" : "makurz") + ')" stroke-width="1.6" stroke-linejoin="round" stroke-linecap="round"/>'; maSichtbar.push(k); }
+        else noten.push(maName(ma.art, ma.laengen[k]) + " fehlt: " + (ma.art === "intra" ? "Dafür reichen die gespeicherten " + RASTER_TEXT[intra] + " nicht." : "Dafür reicht die gespeicherte Historie nicht."));
+      });
+      s += '<g clip-path="url(#preis-rahmen)">' + maInhalt + "</g>";
+    }
+    // Trendlinien: Gerade ab dem ersten Beruehrungspunkt bis heute (intakt) oder bis zur Kerze, die jenseits
+    // schloss (gestrichelt). Achse der Linie: Kalendertage bei Tageskerzen, sonst Kerzennummer der ganzen Reihe.
+    var tlSichtbar = 0, tlDa = 0, tlListe = Z.tl && w.kerzen && w.kerzen.linien ? (w.kerzen.linien[intra || "tag"] || []) : [];
+    if (tlListe.length) {
+      var kNr = {}, tlInhalt = "", versatz = intra ? cd.versatz : 0;
+      if (intra) cd.alle.forEach(function (p, i) { kNr[p[0]] = i; });
+      var achse = function (z) { return intra ? kNr[z] : Date.parse(z.slice(0, 10)) / 864e5; };
+      var xA = intra ? function (u) { return R.l + (u - versatz + 0.5) / n * plotB; } : function (u) { return R.l + (u * 864e5 - t0) / Math.max(1, t1 - t0) * plotB; };
+      var aLinks = intra ? versatz - 0.5 : t0 / 864e5, aRechts = intra ? versatz + n - 0.5 : t1 / 864e5;
+      tlListe.forEach(function (L) {
+        var a0 = achse(L.t), a1 = L.bis ? achse(L.bis) : aRechts;
+        if (a0 == null || a1 == null) return;
+        tlDa++;
+        var von = Math.max(a0, aLinks), bis = Math.min(a1, aRechts);
+        if (bis <= von) return;
+        var wert = function (u) { return L.p + L.m * (u - a0); };
+        var y1 = y(wert(von)), y2 = y(wert(bis));
+        if (Math.max(y1, y2) < R.o || Math.min(y1, y2) > U) return;
+        tlInhalt += '<line x1="' + xA(von).toFixed(1) + '" y1="' + y1.toFixed(1) + '" x2="' + xA(bis).toFixed(1) + '" y2="' + y2.toFixed(1) +
+          '" stroke="var(--ink)" stroke-opacity="0.75" stroke-width="1.5"' + (L.bis ? ' stroke-dasharray="6 4"' : "") + "/>";
+        L.pkt.forEach(function (z) {
+          var u = achse(z); if (u == null || u < aLinks || u > aRechts) return;
+          tlInhalt += '<circle cx="' + xA(u).toFixed(1) + '" cy="' + y(wert(u)).toFixed(1) + '" r="5" fill="none" stroke="var(--ink)" stroke-opacity="0.65" stroke-dasharray="2 2"/>';
+        });
+        tlSichtbar++;
+      });
+      s += '<g clip-path="url(#preis-rahmen)">' + tlInhalt + "</g>";
+    }
+    // Hochs (▼) und Tiefs (▲); Kurse daneben nur bei wenigen Punkten, sonst beim Antippen
     var mitKurs = wenden.length <= 10, belegt = [];
     medians.forEach(function (m) { belegt.push([R.l + 20, y(m[0]) - 5], [R.l + 70, y(m[0]) - 5]); });   // Beschriftung von uebl. Tief/Hoch freihalten
     wenden.forEach(function (p) {
-      var px = x(p[0]), py = y(p[1]), hoch = p[2] === "hoch", farbe = hoch ? "var(--minus)" : "var(--plus)";
+      var px = intra ? xi(kerzeNr[p[0]]) : x(p[0]), py = y(p[1]), hoch = p[2] === "hoch", farbe = hoch ? "var(--minus)" : "var(--plus)";
       s += hoch
         ? '<path d="M' + (px - 4).toFixed(1) + "," + (py - 11).toFixed(1) + "h8l-4,6z" + '" fill="' + farbe + '"/>'
         : '<path d="M' + (px - 4).toFixed(1) + "," + (py + 11).toFixed(1) + "h8l-4,-6z" + '" fill="' + farbe + '"/>';
       if (mitKurs) {
-        var ty = hoch ? Math.max(R.o + 9, py - 14) : Math.min(H - R.u - 3, py + 21);
+        var ty = hoch ? Math.max(R.o + 9, py - 14) : Math.min(U - 3, py + 21);
         var anker = px > B - R.r - 26 ? "end" : px < R.l + 26 ? "start" : "middle";
         var mitte = anker === "end" ? px - 18 : anker === "start" ? px + 18 : px;
         if (belegt.some(function (b) { return Math.abs(b[0] - mitte) < 38 && Math.abs(b[1] - ty) < 12; })) return;
@@ -741,55 +1096,175 @@
         '<text x="' + (B - R.r - 4) + '" y="' + (y(zielKurs) - 5).toFixed(1) + '" font-size="11" font-weight="600" text-anchor="end" fill="var(--ink)">Zielkurs ' + nf2.format(zielKurs) + "</text>";
     }
     trades.forEach(function (tr) {
-      var mx = Math.max(R.l, Math.min(B - R.r, x(tr.k.datum))), my = y(tr.k.kurs);
+      var mx = Math.max(R.l, Math.min(B - R.r, intra ? xi(tr.i) : x(tr.k.datum))), my = y(tr.k.kurs);
       s += tr.kauf
         ? '<path d="M' + mx.toFixed(1) + "," + (my - 6).toFixed(1) + 'l5,9h-10z" fill="var(--ink)" stroke="var(--flaeche)" stroke-width="1.5"/>'
         : '<path d="M' + mx.toFixed(1) + "," + (my + 6).toFixed(1) + 'l5,-9h-10z" fill="var(--flaeche)" stroke="var(--ink)" stroke-width="1.5"/>';
     });
-    var letzt = punkte[punkte.length - 1];
+    var letzt = punkte[n - 1];
     if (!kerze) s += '<circle cx="' + x(letzt[0]).toFixed(1) + '" cy="' + y(letzt[1]).toFixed(1) + '" r="4" fill="var(--serie)" stroke="var(--flaeche)" stroke-width="2"/>';
     s += '<g class="fk" style="display:none"><line class="fk-l" y1="' + R.o + '" y2="' + (H - R.u) + '" stroke="var(--ink3)"/>' +
       (kerze ? "" : '<circle class="fk-p" r="5" fill="var(--serie)" stroke="var(--flaeche)" stroke-width="2"/>') + "</g>";
     svg.innerHTML = s;
     chartEl.appendChild(svg);
+    if (gezoomt) {
+      var zz = document.createElement("button"); zz.type = "button"; zz.className = "zoom-zurueck";
+      zz.textContent = "Zeitraum " + (intra ? Z.zri[intra] : Z.zr) + " zeigen";
+      chartEl.appendChild(zz);
+    }
     var tip = document.createElement("div"); tip.className = "tip"; tip.style.display = "none"; chartEl.appendChild(tip);
     var fk = svg.querySelector(".fk"), fkl = svg.querySelector(".fk-l"), fkp = svg.querySelector(".fk-p");
-    var xs = punkte.map(function (p) { return x(p[0]); });
-    function zeigeTip(ev) {
-      var r = svg.getBoundingClientRect(), mx = ev.clientX - r.left, i = 0, best = Infinity;
+    var xs = punkte.map(function (p, i) { return intra ? xi(i) : x(p[0]); });
+    tipBei = function (clientX) {
+      var r = svg.getBoundingClientRect(), mx = clientX - r.left, i = 0, best = Infinity;
       for (var j = 0; j < xs.length; j++) { var dx = Math.abs(xs[j] - mx); if (dx < best) { best = dx; i = j; } }
       var p = punkte[i], px = xs[i], schluss = kerze ? p[4] : p[1], py = y(schluss);
       fk.style.display = ""; fkl.setAttribute("x1", px); fkl.setAttribute("x2", px);
       if (fkp) { fkp.setAttribute("cx", px); fkp.setAttribute("cy", py); }
-      var von = i > 0 ? punkte[i - 1][0] : addTage(p[0], -1);
-      function imFenster(k) { return k.datum > von && k.datum <= p[0]; }
-      var vergleich = w.kurs != null ? " · heute " + pz(w.kurs / schluss - 1) : "";
-      var ereignis = (w.kaeufe || []).filter(imFenster).map(function (k) { return "<br>Kauf " + nf4.format(k.stueck) + " Stk zu " + nf2.format(k.kurs); }).join("") +
-        (w.verkaeufe || []).filter(imFenster).map(function (k) { return "<br>Verkauf " + nf4.format(k.stueck) + " Stk zu " + nf2.format(k.kurs); }).join("") +
-        wenden.filter(function (k) { return k[0] > von && k[0] <= p[0]; }).map(function (k) { return "<br>" + (k[2] === "hoch" ? "▼ Hoch " : "▲ Tief ") + nf2.format(k[1]); }).join("");
-      var kopf = (cd.woche ? "Woche bis " : "") + datumDe(p[0]);
+      var vergleich = w.kurs != null ? "heute " + pz(w.kurs / schluss - 1) : "", ereignis, kopf;
+      if (intra) {
+        ereignis = alleTrades.filter(function (tr) { return tr.i === i; }).map(function (tr) {
+          return "<br>" + (tr.kauf ? "Kauf " : "Verkauf ") + nf4.format(tr.k.stueck) + " Stk zu " + nf2.format(tr.k.kurs) + " (" + tr.k.zeit.slice(11, 16) + " Uhr)";
+        }).join("");
+        kopf = wochentag(p[0]) + " " + datumDe(p[0].slice(0, 10)) + ", ab " + p[0].slice(11, 16) + " Uhr";
+      } else {
+        var von = i > 0 ? punkte[i - 1][0] : addTage(p[0], -1);
+        var imFenster = function (k) { return k.datum > von && k.datum <= p[0]; };
+        ereignis = (w.kaeufe || []).filter(imFenster).map(function (k) { return "<br>Kauf " + nf4.format(k.stueck) + " Stk zu " + nf2.format(k.kurs); }).join("") +
+          (w.verkaeufe || []).filter(imFenster).map(function (k) { return "<br>Verkauf " + nf4.format(k.stueck) + " Stk zu " + nf2.format(k.kurs); }).join("");
+        kopf = (cd.woche ? "Woche bis " : "") + datumDe(p[0]);
+      }
+      ereignis += wenden.filter(function (k) { return intra ? k[0] === p[0] : k[0] > von && k[0] <= p[0]; })
+        .map(function (k) { return "<br>" + (k[2] === "hoch" ? "▼ Hoch " : "▲ Tief ") + nf2.format(k[1]); }).join("");
+      var zusatz = "";
+      if (ma) {
+        var mt = ma.werte.map(function (reihe, k) { return reihe[i] == null ? null : maName(ma.art, ma.laengen[k]) + " " + nf2.format(reihe[i]); }).filter(Boolean);
+        if (mt.length) zusatz += '<br><span class="kleiner">' + mt.join(" · ") + "</span>";
+      }
+      if (VH && p[5] != null) zusatz += '<br><span class="kleiner">Volumen ' + menge(p[5]) + " Stück</span>";
       tip.innerHTML = kerze
-        ? kopf + "<br>Eröffn. " + nf2.format(p[1]) + " · Hoch " + nf2.format(p[2]) + "<br>Tief " + nf2.format(p[3]) + " · <b>Schluss " + nf2.format(p[4]) + '</b><br><span class="kleiner">' + vergleich.slice(3) + "</span>" + ereignis
-        : kopf + " · <b>" + nf2.format(p[1]) + '</b><br><span class="kleiner">' + vergleich.slice(3) + "</span>" + ereignis;
+        ? kopf + "<br>Eröffn. " + nf2.format(p[1]) + " · Hoch " + nf2.format(p[2]) + "<br>Tief " + nf2.format(p[3]) + " · <b>Schluss " + nf2.format(p[4]) + '</b><br><span class="kleiner">' + vergleich + "</span>" + zusatz + ereignis
+        : kopf + " · <b>" + nf2.format(p[1]) + '</b><br><span class="kleiner">' + vergleich + "</span>" + zusatz + ereignis;
       tip.style.display = "";
       var tx = px + 12; if (tx + tip.offsetWidth > B) tx = px - tip.offsetWidth - 12;
-      tip.style.left = Math.max(0, tx) + "px"; tip.style.top = Math.max(0, py - tip.offsetHeight - 12) + "px";
-    }
-    function verstecke() { fk.style.display = "none"; tip.style.display = "none"; }
-    svg.addEventListener("pointerdown", zeigeTip);
-    svg.addEventListener("pointermove", function (ev) { if (ev.pointerType === "mouse" || ev.buttons || ev.pressure) zeigeTip(ev); });
-    svg.addEventListener("pointerleave", function (ev) { if (ev.pointerType === "mouse") verstecke(); });
-    svg.addEventListener("pointercancel", verstecke);
+      if (tx < 0) tx = Math.max(0, B - tip.offsetWidth);
+      tip.style.left = tx + "px"; tip.style.top = Math.max(0, py - tip.offsetHeight - 12) + "px";
+    };
+    tipWeg = function () { fk.style.display = "none"; tip.style.display = "none"; };
     var lg = kerze
-      ? '<span><i style="color:var(--plus);font-style:normal">▮</i> Schluss über Eröffnung</span><span><i style="color:var(--minus);font-style:normal">▮</i> darunter</span>'
+      ? '<span><i style="color:var(--plus);font-style:normal">▮</i> Schluss über Eröffnung</span><span><i style="color:var(--minus);font-style:normal">▮</i> darunter</span><span>' + (intra ? RASTER_TEXT[intra] : cd.woche ? "Wochenkerzen" : "Tageskerzen") + "</span>"
       : '<span class="lg-serie">' + (cd.woche ? "Wochenschluss" : "Schlusskurs") + "</span>";
+    if (ma) maSichtbar.forEach(function (k) { lg += '<span class="lg-' + (k ? "malang" : "makurz") + '">' + maName(ma.art, ma.laengen[k]) + "</span>"; });
     if (medians.length) lg += '<span class="lg-median">übliches Tief/Hoch</span>';
     if ((w.kaeufe || []).length || (w.verkaeufe || []).length) lg += "<span>▲ Kauf ▽ Verkauf</span>";
     if (zielZeichnen) lg += '<span class="lg-ziel">Zielkurs</span>';
     if (wenden.length) lg += '<span><i style="color:var(--minus);font-style:normal">▼</i> Hoch <i style="color:var(--plus);font-style:normal">▲</i> Tief</span>';
     if (fvgSichtbar) lg += '<span><i style="color:var(--plus);font-style:normal">▮</i> <i style="color:var(--minus);font-style:normal">▮</i> offene Fair Value Gaps (' + fvgSichtbar + ")</span>";
+    if (fvgTagSichtbar) lg += '<span><i style="font-style:normal;letter-spacing:-1px">┆┆</i> Lücken aus Tageskerzen (' + fvgTagSichtbar + ")</span>";
+    if (tlSichtbar) lg += '<span><i style="font-style:normal">╱</i> Trendlinien (' + tlSichtbar + '), <i style="font-style:normal">◌</i> Berührungen</span>';
+    else if (tlDa) noten.push("Die Trendlinien liegen außerhalb des gezeigten Ausschnitts.");
+    if (!fvgSichtbar && Z.fvg && fvgListe) noten.push("Keine offene Fair Value Gap im sichtbaren Kursbereich.");
+    if (kerze && Z.vol && !volZeigen) noten.push("Volumen ist für diese Kerzen noch nicht gespeichert, es kommt mit dem nächsten Lauf am PC.");
     $("legende").innerHTML = lg;
-    $("chartnotiz").textContent = noten.join(" ") || "Finger auf den Chart legen und ziehen zeigt Datum und Kurs.";
+    $("chartnotiz").textContent = noten.concat(["Antippen zeigt Datum und Kurs, gedrückt halten und ziehen fährt die Kurse ab. Seitlich wischen verschiebt, zwei Finger zoomen."]).join(" ");
+  }
+
+  // ---------- Zoomen und Verschieben ----------
+  // Ein Finger seitwaerts verschiebt, zwei Finger zoomen, Antippen zeigt den Kurs, gedrueckt halten und
+  // ziehen faehrt die Kurse ab. Zweimal Antippen oder der Knopf im Chart stellt den Zeitraum wieder her.
+  // Mit Maus: Rad zoomt, Ziehen verschiebt, Zeigen zeigt den Kurs.
+  function neuZeichnen() { if (plan) return; plan = requestAnimationFrame(function () { plan = 0; if (route().r === "wert" && auswahl) zeichneChart(auswahl); }); }
+  function setzeAusschnitt(a, b) {
+    var g = chartGeo; if (!g || !ausschnitt) return false;
+    var len = Math.max(Math.min(8, g.max), Math.min(b - a, g.max)), mitte = (a + b) / 2;
+    a = mitte - len / 2; b = mitte + len / 2;
+    if (a < 0) { b -= a; a = 0; }
+    if (b > g.max) { a = Math.max(0, a - (b - g.max)); b = g.max; }
+    if (Math.abs(a - ausschnitt.fa) < 1e-6 && Math.abs(b - ausschnitt.fb) < 1e-6) return false;
+    ausschnitt.fa = a; ausschnitt.fb = b; ausschnitt.gezoomt = true;
+    neuZeichnen(); return true;
+  }
+  function zuruecksetzen() { if (ausschnitt && ausschnitt.gezoomt) { ausschnitt = null; neuZeichnen(); } }
+  function chartGesten(el) {
+    var zeiger = {}, zug = null, halten = 0, modus = null, letzterTipp = null;
+    function anzahl() { return Object.keys(zeiger).length; }
+    function anteilX(cx) { var r = el.getBoundingClientRect(); return Math.min(1, Math.max(0, (cx - r.left - chartGeo.l) / chartGeo.b)); }
+    function neuerZug() {
+      var ids = Object.keys(zeiger);
+      zug = null;
+      if (!ausschnitt || !chartGeo) return;
+      if (ids.length === 1) zug = { x0: zeiger[ids[0]].x, y0: zeiger[ids[0]].y, a0: ausschnitt.fa, b0: ausschnitt.fb };
+      else if (ids.length === 2) {
+        var p = zeiger[ids[0]], q = zeiger[ids[1]];
+        zug = { abst0: Math.abs(p.x - q.x) || 1, mitte0: (p.x + q.x) / 2, a0: ausschnitt.fa, b0: ausschnitt.fb };
+      }
+    }
+    el.addEventListener("contextmenu", function (ev) { ev.preventDefault(); });
+    el.addEventListener("pointerdown", function (ev) {
+      if (ev.target.closest(".zoom-zurueck") || (ev.pointerType === "mouse" && ev.button !== 0)) return;
+      zeiger[ev.pointerId] = { x: ev.clientX, y: ev.clientY };
+      clearTimeout(halten);
+      if (anzahl() === 1) {
+        modus = null; neuerZug();
+        var sx = ev.clientX;
+        if (ev.pointerType !== "mouse") halten = setTimeout(function () { if (modus === null && anzahl() === 1) { modus = "tip"; if (tipBei) tipBei(sx); } }, 350);
+      } else if (anzahl() === 2) { modus = "zoom"; if (tipWeg) tipWeg(); neuerZug(); }
+    });
+    el.addEventListener("pointermove", function (ev) {
+      if (!(ev.pointerId in zeiger)) { if (ev.pointerType === "mouse" && tipBei) tipBei(ev.clientX); return; }
+      zeiger[ev.pointerId] = { x: ev.clientX, y: ev.clientY };
+      if (modus === "tip") { if (tipBei) tipBei(ev.clientX); return; }
+      if (!zug || !chartGeo) return;
+      var len0 = zug.b0 - zug.a0;
+      if (modus === "zoom") {
+        if (anzahl() !== 2) return;
+        var ids = Object.keys(zeiger), x1 = zeiger[ids[0]].x, x2 = zeiger[ids[1]].x, neu = len0 * zug.abst0 / (Math.abs(x2 - x1) || 1);
+        var f = anteilX(zug.mitte0), anker = zug.a0 + f * len0, schub = -((x1 + x2) / 2 - zug.mitte0) / chartGeo.b * neu;
+        setzeAusschnitt(anker - f * neu + schub, anker + (1 - f) * neu + schub);
+        return;
+      }
+      if (anzahl() !== 1 || modus === "senkrecht") return;
+      var dx = ev.clientX - zug.x0, dy = ev.clientY - zug.y0;
+      if (modus === null) {
+        if (Math.abs(dx) < 8 && Math.abs(dy) < 8) return;
+        clearTimeout(halten);
+        if (Math.abs(dy) > Math.abs(dx)) { modus = "senkrecht"; return; }     // die Seite scrollt
+        modus = "zug"; if (tipWeg) tipWeg(); el.classList.add("zieht");
+        try { el.setPointerCapture(ev.pointerId); } catch (e) {}
+      }
+      var d = -dx / chartGeo.b * len0;
+      setzeAusschnitt(zug.a0 + d, zug.b0 + d);
+    });
+    function weg(ev, abbruch) {
+      if (!(ev.pointerId in zeiger)) return;
+      clearTimeout(halten);
+      var war = modus, einzeln = anzahl() === 1;
+      delete zeiger[ev.pointerId];
+      el.classList.remove("zieht");
+      if (!abbruch && einzeln && war === null) {
+        var jetzt = Date.now();
+        if (letzterTipp && jetzt - letzterTipp.t < 350 && Math.abs(ev.clientX - letzterTipp.x) < 30 && ausschnitt && ausschnitt.gezoomt) { letzterTipp = null; zuruecksetzen(); }
+        else { letzterTipp = { t: jetzt, x: ev.clientX }; if (tipBei) tipBei(ev.clientX); }
+      }
+      if (abbruch && tipWeg) tipWeg();
+      if (anzahl() === 1) { modus = "zug"; neuerZug(); } else if (!anzahl()) { modus = null; zug = null; }
+    }
+    el.addEventListener("pointerup", function (ev) { weg(ev, false); });
+    el.addEventListener("pointercancel", function (ev) { weg(ev, true); });
+    el.addEventListener("pointerleave", function (ev) { if (ev.pointerType === "mouse" && !(ev.pointerId in zeiger) && tipWeg) tipWeg(); });
+    el.addEventListener("wheel", function (ev) {
+      if (!chartGeo || !ausschnitt) return;
+      var einheit = ev.deltaMode === 1 ? 33 : ev.deltaMode === 2 ? 400 : 1, dx = ev.deltaX * einheit, dy = ev.deltaY * einheit;
+      var a = ausschnitt.fa, b = ausschnitt.fb, len = b - a, geaendert;
+      if (Math.abs(dx) > Math.abs(dy)) geaendert = setzeAusschnitt(a + dx / chartGeo.b * len, b + dx / chartGeo.b * len);
+      else {
+        var f = anteilX(ev.clientX), anker = a + f * len, neu = len * Math.exp(dy * 0.0015);
+        geaendert = setzeAusschnitt(anker - f * neu, anker + (1 - f) * neu);
+      }
+      if (geaendert) ev.preventDefault();      // sonst (ganz herausgezoomt) scrollt die Seite wie gewohnt
+    }, { passive: false });
+    el.addEventListener("dblclick", zuruecksetzen);
+    el.addEventListener("click", function (ev) { if (ev.target.closest(".zoom-zurueck")) { ausschnitt = null; neuZeichnen(); } });
   }
   var groesse = null, breiteVorher = window.innerWidth;
   window.addEventListener("resize", function () {
@@ -1019,10 +1494,18 @@
       "<p>Die Position im Jahr ist der Rang des aktuellen Kurses unter allen Schlusskursen der letzten " + D.fenster + " Tage. Bis Rang " + D.zoneTief + " gilt ein Wert als Kaufzone, ab Rang " + D.zoneHoch + " als oberes Ende, bei Bestand als Verkaufszone. Fällt gleichzeitig der Durchschnitt der letzten 200 Tage, steht statt der Kaufzone die Warnung Tief, Abwärtstrend.</p>" +
       "<p>Signale sind Zonenwechsel seit dem letzten Lauf, Werte in der Kaufzone, Bestand in der Verkaufszone oder im Abwärtstrend und Termine in den nächsten " + WARN_TAGE + " Tagen." + (D.signaleFonds ? "" : " ETFs und Fonds stehen nicht in den Signalen, weil sie langfristig gehalten werden; ihre Zone zeigt der Wert selbst.") + "</p>" +
       "<h3>Kennzahlen</h3><p>RSI 14 Tage: unter 30 gilt als überverkauft, über 70 als überkauft. Größter Rückgang: stärkster Fall vom Hoch zum Tief in 12 Monaten. KGV: Kurs geteilt durch den Gewinn je Aktie des letzten Geschäftsjahrs.</p>" +
-      "<h3>Chart</h3><p>Als Linie Tagesschlusskurse, bei 3 Jahren Wochenschlusskurse. Kerzen: ein Tag (bis 6 Monate) oder eine Woche, Körper von Eröffnung bis Schluss, Strich von Tief bis Hoch. ▲ und ▽ sind deine Käufe und Verkäufe laut Trade Republic. Finger auf den Chart legen und seitlich ziehen zeigt die Kurse.</p>" +
-      "<h3>Hochs, Tiefs und Fair Value Gaps</h3><p>Rotes ▼ und grünes ▲ sind bestätigte Hochs und Tiefs: Danach lief der Kurs mindestens 5 % in die Gegenrichtung. Das jüngste Extrem fehlt, bis das passiert. Die Regel ist dieselbe wie bei den Schwüngen im Report, einzelne Punkte können abweichen. Schwarze ▲ und weiße ▽ sind deine Trades.</p>" +
-      "<p>Eine Fair Value Gap ist eine Lücke aus drei Tageskerzen: Das Tief der dritten liegt über dem Hoch der ersten (grün, steigend) oder ihr Hoch unter dem Tief der ersten (rot, fallend). Gezeigt werden offene Lücken ab 1 % des Kurses im sichtbaren Kursbereich. Die Kerze des laufenden Tages ist vorläufig, Lücken daraus können wieder verschwinden. Beides beschreibt vergangene Kurse und ist kein Signal.</p>" +
-      "<h3>Wellen-Test</h3><p>Spielt die Zonenregel (Kauf bis Rang " + D.zoneTief + ", Verkauf ab Rang " + D.zoneHoch + ") auf den gespeicherten Kursen durch, zum Schlusskurs, ohne Gebühren, Steuern und Dividenden. Ein Rückblick, keine Prognose.</p>" +
+      "<h3>Chart</h3><p>Als Linie Tagesschlusskurse, bei 3 Jahren Wochenschlusskurse. „Kerzen“: eine Kerze je Tag (bis 6 Monate) oder je Woche (ab 1 Jahr), Körper von Eröffnung bis Schluss, Strich von Tief bis Hoch, grün bei Schluss über Eröffnung, rot darunter. ▲ und ▽ sind deine Käufe und Verkäufe laut Trade Republic.</p>" +
+      "<p>H4, H1 und M5 sind Kerzen im Tagesverlauf: je 4 Stunden, je Stunde, je 5 Minuten. Die Zeiträume passen sich an: H4 1 oder 3 Monate, H1 1 Woche bis 1 Monat, M5 der letzte oder die letzten 3 Handelstage. Nächte und Wochenenden fehlen, eine dünne Linie trennt die Handelstage. Die Uhrzeiten sind deutsche Zeit, auch bei Werten aus New York. Diese Kerzen stammen vom letzten Lauf am PC; ein wenig gehandelter Wert hat bei M5 Lücken, weil es ohne Umsatz keine Kerze gibt.</p>" +
+      "<p><b>Bedienung:</b> Antippen zeigt Datum und Kurse an dieser Stelle. Gedrückt halten und dann ziehen fährt die Kurse ab. Seitlich wischen verschiebt den Ausschnitt, zwei Finger zoomen. Der Knopf oben im Chart, zweimal schnell Antippen oder ein Tipp auf den Zeitraum stellt die Ansicht zurück. Verschieben geht so weit zurück, wie Kurse gespeichert sind: Kerzen 6 Monate, Linie 1 Jahr, Wochen 3 Jahre, H4 3 Monate, H1 1 Monat, M5 3 Handelstage.</p>" +
+      "<h3>Durchschnitte und Volumen</h3><p><b>Ø 50/200</b>: der Durchschnitt der letzten 50 (lila) bzw. 200 (orange) Schlusskurse, für jeden Tag neu gerechnet. Der 200-Tage-Durchschnitt ist die bekannte „200-Tage-Linie“: Liegt der Kurs darüber und steigt die Linie, gilt der Wert als im Aufwärtstrend, darunter mit fallender Linie als im Abwärtstrend. Dieselbe Linie nutzt die Warnung „Tief, Abwärtstrend“. Die 50-Tage-Linie reagiert schneller. Kreuzt sie die 200-Tage-Linie von unten, heißt das „Golden Cross“, von oben „Death Cross“; beides läuft dem Kurs hinterher und ist kein sicheres Signal. In der Wochenansicht sind es 10 und 40 Wochen (etwa 50 und 200 Tage), bei H4, H1 und M5 50 und 200 Kerzen des Rasters. Reichen die gespeicherten Kurse nicht, fehlt die Linie, die Notiz unter dem Chart sagt es.</p>" +
+      "<p><b>Volumen</b> (nur bei Kerzen): die gehandelten Stück je Kerze als Balken unter dem Chart, grün bei steigender, rot bei fallender Kerze; rechts steht der größte Wert im Ausschnitt. Yahoo meldet das Volumen der Börse des Kürzels (bei .DE Xetra), Käufe über Trade Republic sind darin nicht enthalten. Bei ETFs ist das Börsenvolumen oft klein.</p>" +
+      "<h3>Hochs, Tiefs und Fair Value Gaps</h3><p>Rotes ▼ und grünes ▲ sind bestätigte Hochs und Tiefs: Danach lief der Kurs mindestens 5 % in die Gegenrichtung. Das jüngste Extrem fehlt, bis das passiert. Die Regel ist dieselbe wie bei den Schwüngen im Report, einzelne Punkte können abweichen. Bei H4, H1 und M5 zählen Kerzenhoch und -tief, ab 3 % (H4), 1 % (H1) oder 0,2 % (M5) Gegenbewegung. Schwarze ▲ und weiße ▽ sind deine Trades.</p>" +
+      "<p>Eine Fair Value Gap ist eine Lücke aus drei Kerzen: Das Tief der dritten liegt über dem Hoch der ersten (grün, steigend) oder ihr Hoch unter dem Tief der ersten (rot, fallend). Gezeigt werden offene Lücken im sichtbaren Kursbereich, bei Tageskerzen ab 1 % des Kurses, bei H4 ab 0,5 %, H1 ab 0,25 %, M5 ab 0,1 %. Bei H4, H1 und M5 zählen nur Kerzen, die direkt aufeinander folgen. „Tages-Lücken“ blendet dort zusätzlich die offenen Lücken aus den Tageskerzen ein, gestrichelt umrandet. Die letzte Kerze kann vorläufig sein, Lücken daraus können wieder verschwinden. Beides beschreibt vergangene Kurse und ist kein Signal.</p>" +
+      "<h3>Trendlinien</h3><p>Eine Aufwärtstrendlinie verbindet steigende Tiefs, eine Abwärtstrendlinie fallende Hochs, nach festen Regeln: durch zwei bestätigte Hochs oder Tiefs, mit mindestens einem dritten in ihrer Zone (eine halbe übliche Kerzenspanne zu beiden Seiten), gemessen an den Dochten. Gültig ist eine Linie ab der Kerze, die ihren dritten Punkt bestätigt; gebrochen, sobald eine Kerze jenseits der Zone schließt. Der Chart zeigt je Richtung die zwei intakten Linien mit der jüngsten Berührung (durchgezogen) und die zuletzt gebrochene (gestrichelt bis zum Bruch). Die gestrichelten Kreise sind die Berührungspunkte. Auch die Linien beschreiben vergangene Kurse und sind kein Signal.</p>" +
+      "<h3>Tests</h3><p><b>Wellen-Test</b>: spielt die Zonenregel (Kauf bis Rang " + D.zoneTief + ", Verkauf ab Rang " + D.zoneHoch + ") auf den gespeicherten Kursen durch, zum Schlusskurs, ohne Gebühren, Steuern und Dividenden.</p>" +
+      "<p><b>Lücken</b>: was nach den Fair Value Gaps eines Werts geschah, je Raster und über alle deine Werte. „Abpraller“: Der Kurs kam in die Lücke zurück und lief danach eine Lückenhöhe weiter, bevor er sie durchquerte. „Einstieg Mitte“: Kauf in der Mitte der Lücke mit Stopp und Kursziel.</p>" +
+      "<p><b>Trendlinien</b>: drei Lesarten mit den Linien aus dem Chart. „Abprall an Marke“ (Strategie 1), „Jeder Abprall“ ohne Marke und „Ausbruch und Retest“ (Strategie 2). Der Test kennt an jedem Tag nur, was bis dahin feststand.</p>" +
+      "<p>Der wichtigste Teil ist jeweils der Vergleich mit zufällig gewählten Stellen derselben Reihe: Liegen Ergebnis und Vergleich nah beieinander, war die Regel bei diesen Kursen nicht besser als Zufall. Alles sind Rückblicke, keine Prognosen.</p>" +
       "<h3>Fairer Wert</h3><p>Zweistufiges DCF auf den freien Cashflow, bei Versicherern und Banken auf die Dividenden. Konservativ: halbes Wachstum, Zins plus 1 Punkt, ewig 1,5 %. Optimistisch: Wachstum mal 1,25, Zins minus 1 Punkt, ewig 2,5 %. Eine Bandbreite, kein Kursziel.</p>" +
       "<h3>Verkauf rechnen und Zielkurs</h3><p>Verkauft werden zuerst die ältesten Kaufposten (FIFO). Aktiengewinne werden erst mit dem Aktienverlusttopf, dann mit dem allgemeinen Topf, dann mit dem Sparerpauschbetrag verrechnet. Aktienfonds 30 %, Mischfonds 15 % steuerfrei. 25 % Kapitalertragsteuer, 5,5 % Soli darauf, Kirchensteuer nach Ertrag geteilt durch (4 plus Satz). Der Zielkurs ist der kleinste Kurs, bei dem nach Kosten und Steuern mindestens der Wunschgewinn bleibt.</p>" +
       "<h3>Verkäufe</h3><p>Gewinn je Verkauf aus den Daten von Trade Republic; zur Kontrolle rechnet das Programm jeden Verkauf selbst nach FIFO. Trefferquote: Anteil der Verkäufe mit Gewinn. Profitfaktor: Summe der Gewinne geteilt durch Summe der Verluste.</p>" +

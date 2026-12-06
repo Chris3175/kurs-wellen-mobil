@@ -6,6 +6,7 @@
   --serie: #2a78d6; --serie-weich: rgba(42,120,214,0.10); --wahl: rgba(42,120,214,0.11);
   --plus: #006300; --minus: #b42323;
   --gut: #0ca30c; --warnung: #d99a00; --ernst: #e06a3b;
+  --makurz: #7c3aed; --malang: #d9480f;
   --kopf-h: 56px; --leiste-h: 58px;
 }
 @media (prefers-color-scheme: dark) {
@@ -16,7 +17,7 @@
     --linie: #2c2c2a; --achse: #3d3d3a; --rand: rgba(255,255,255,0.10);
     --serie: #3987e5; --serie-weich: rgba(57,135,229,0.14); --wahl: rgba(57,135,229,0.18);
     --plus: #2bb52b; --minus: #ee7272;
-    --gut: #0ca30c; --warnung: #fab219; --ernst: #ec835a;
+    --gut: #0ca30c; --warnung: #fab219; --ernst: #ec835a; --makurz: #a78bfa; --malang: #ff8a4c;
   }
 }
 :root[data-theme="dark"] {
@@ -26,7 +27,7 @@
   --linie: #2c2c2a; --achse: #3d3d3a; --rand: rgba(255,255,255,0.10);
   --serie: #3987e5; --serie-weich: rgba(57,135,229,0.14); --wahl: rgba(57,135,229,0.18);
   --plus: #2bb52b; --minus: #ee7272;
-  --gut: #0ca30c; --warnung: #fab219; --ernst: #ec835a;
+  --gut: #0ca30c; --warnung: #fab219; --ernst: #ec835a; --makurz: #a78bfa; --malang: #ff8a4c;
 }
 
 * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
@@ -147,7 +148,15 @@ a { color: var(--serie); }
 
 .charttools { display: grid; gap: 8px; margin-bottom: 8px; }
 .charttools .segment button { min-height: 32px; font-size: 13px; }
-.chart { position: relative; height: 240px; touch-action: pan-y; user-select: none; -webkit-user-select: none; }
+.charttools .marken { display: flex; flex-wrap: wrap; gap: 6px; }
+.marken button { min-height: 30px; padding: 0 11px; border: 1px solid var(--rand); border-radius: 15px; background: var(--flaeche);
+  color: var(--ink2); font: inherit; font-size: 13px; font-weight: 600; }
+.marken button.aktiv { border-color: var(--serie); background: var(--wahl); color: var(--ink); }
+.marken button:disabled { opacity: .4; }
+.chart { position: relative; height: 240px; touch-action: pan-y; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
+.chart.zieht { cursor: grabbing; }
+.zoom-zurueck { position: absolute; top: 2px; right: 54px; z-index: 1; font: inherit; font-size: 12px; font-weight: 600; padding: 4px 10px;
+  border: 1px solid var(--achse); border-radius: 8px; background: var(--flaeche); color: var(--ink); }
 .chart svg { display: block; overflow: visible; }
 .tip { position: absolute; pointer-events: none; background: var(--flaeche); border: 1px solid var(--achse); border-radius: 10px;
   padding: 7px 10px; font-size: 12.5px; line-height: 1.45; box-shadow: 0 6px 20px rgba(0,0,0,.16); white-space: nowrap; z-index: 2; }
@@ -156,6 +165,9 @@ a { color: var(--serie); }
 .lg-serie::before { border-top: 2px solid var(--serie); }
 .lg-median::before { border-top: 1px dashed var(--ink3); }
 .lg-ziel::before { border-top: 2px dashed var(--warnung); }
+.lg-makurz::before, .lg-malang::before { content: ""; display: inline-block; width: 16px; height: 0; vertical-align: middle; margin-right: 6px; }
+.lg-makurz::before { border-top: 2px solid var(--makurz); }
+.lg-malang::before { border-top: 2px solid var(--malang); }
 .chartnotiz { margin-top: 6px; }
 
 .reiter { position: sticky; top: calc(var(--kopf-h) + env(safe-area-inset-top)); z-index: 5; background: var(--plane); padding: 6px 0 10px; margin-top: 4px; }
@@ -188,6 +200,15 @@ table.t tr.summe td { font-weight: 650; }
 table.t tr[data-kurs], table.t tr[data-id] { cursor: pointer; }
 table.t tr.aktiv td { background: var(--wahl); }
 .tabrahmen { overflow-x: auto; }
+table.ltest { font-size: 12.5px; }
+table.ltest th, table.ltest td { padding: 7px 3px; white-space: nowrap; }
+table.ltest th { font-size: 11px; }
+table.ltest th:first-child, table.ltest td:first-child { padding-left: 8px; }
+table.ltest td:first-child { font-weight: 600; }
+.segment.umbruch button { white-space: normal; line-height: 1.2; padding: 4px 6px; }
+.testtext { margin: 0 2px 10px; }
+.vergleich { font-size: 13px; font-weight: 600; color: var(--ink2); margin: 14px 2px 6px; }
+.spalten p { margin: 0 0 6px; line-height: 1.45; }
 
 /* Fairer Wert */
 .szenarien { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
