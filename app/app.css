@@ -209,6 +209,9 @@ table.ltest td:first-child { font-weight: 600; }
 .testtext { margin: 0 2px 10px; }
 .vergleich { font-size: 13px; font-weight: 600; color: var(--ink2); margin: 14px 2px 6px; }
 .spalten p { margin: 0 0 6px; line-height: 1.45; }
+table.atest td.aname { white-space: normal; min-width: 78px; line-height: 1.25; }
+table.atest .unter { font-size: 10.5px; color: var(--ink3); font-weight: 400; margin-top: 1px; white-space: nowrap; }
+table.atest tr.bisher td { background: var(--flaeche2); }
 
 /* Fairer Wert */
 .szenarien { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }

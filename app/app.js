@@ -40,7 +40,9 @@
   if (Z.lvar !== "mitte") Z.lvar = "abpraller";
   if (Z.lstopp !== "kerze") Z.lstopp = "kante";
   if (["marke", "abprall", "ausbruch"].indexOf(Z.tvar) < 0) Z.tvar = "marke";
-  if (["wellen", "luecken", "trend"].indexOf(Z.test) < 0) Z.test = "wellen";
+  if (["wellen", "luecken", "trend", "ausstieg"].indexOf(Z.test) < 0) Z.test = "wellen";
+  if (Z.avar !== "ausbruch") Z.avar = "kauf";
+  if (!RASTER_NAME[Z.araster]) Z.araster = "tag";
   ["hl", "fvg", "fvgtag", "tl", "ma", "vol"].forEach(function (k) { if (Z[k] == null) Z[k] = true; });
   if (Z.tab === "wellen") Z.tab = "tests";     // frueher eigener Reiter, jetzt unter "Tests"
   Z.tab = Z.tab || "kennzahlen"; Z.dsort = Z.dsort || "standard"; Z.wsort = Z.wsort || "standard";
@@ -472,7 +474,7 @@
       sichereZ(); zeichneChart(auswahl); return;
     }
     if (name === "mark") { Z[wert] = !Z[wert]; sichereZ(); zeichneChart(auswahl); return; }
-    if (name === "wvar" || name === "test" || name === "lvar" || name === "lstopp" || name === "tvar") {
+    if (name === "wvar" || name === "test" || name === "lvar" || name === "lstopp" || name === "tvar" || name === "avar" || name === "araster") {
       Z[name] = wert; sichereZ(); $("panel").innerHTML = testsHtml(auswahl); return;
     }
     if (name === "vjahr") { Z.vjahr = wert; sichereZ(); zeichne(true); return; }
@@ -624,9 +626,10 @@
   function hatLueckenTest(w) { return !!(w && w.kerzen && w.kerzen.test && Object.keys(w.kerzen.test).length); }
   function hatTrendTest(w) { return !!(w && w.kerzen && w.kerzen.ttest && Object.keys(w.kerzen.ttest).length); }
   function testsHtml(w) {
-    var wahl = [["wellen", "Wellen-Test"], ["luecken", "Lücken", !hatLueckenTest(w)], ["trend", "Trendlinien", !hatTrendTest(w)]];
+    var wahl = [["wellen", "Wellen"], ["luecken", "Lücken", !hatLueckenTest(w)], ["trend", "Trendlinien", !hatTrendTest(w)], ["ausstieg", "Ausstieg"]];
     var t = wahl.some(function (x) { return x[0] === Z.test && !x[2]; }) ? Z.test : "wellen";
-    return '<div class="werkzeuge">' + segment("test", wahl, t) + "</div>" + (t === "luecken" ? lueckenHtml(w) : t === "trend" ? trendHtml(w) : wellenHtml(w));
+    return '<div class="werkzeuge">' + segment("test", wahl, t) + "</div>" +
+      (t === "luecken" ? lueckenHtml(w) : t === "trend" ? trendHtml(w) : t === "ausstieg" ? ausstiegHtml(w) : wellenHtml(w));
   }
   // Umschalter mit laengeren Texten: duerfen auf schmalen Handys zweizeilig werden
   function segmentUmbruch(name, optionen, aktiv) { return segment(name, optionen, aktiv).replace('class="segment"', 'class="segment umbruch"'); }
@@ -733,6 +736,99 @@
       "<p><b>Ø R</b>: durchschnittliches Ergebnis je Trade in Vielfachen des Risikos (−1 ist ein voller Stopp). <b>Vergl.</b>: dasselbe für zufällig gewählte Kerzen derselben Farbe, mit gleichem Abstand zum Stopp und gleichen Zielen; der Unterschied ist nur der Ort. <b>Diff.</b>: Ø R minus Vergleich. Nahe null heißt: Die Trendlinie war kein besserer Einstieg als eine beliebige Kerze.</p>" +
       "<p><b>Stopp</b>: typischer Abstand vom Einstieg zum Stopp. Gebühr (1 € je Order) und Spread kommen dazu und wiegen bei kleinen Abständen schwer.</p></div></details>";
     h += '<div class="meldung">Rückblick auf vergangene Kurse, keine Prognose. Eine Linie zählt erst ab der Kerze, die ihren dritten Berührungspunkt bestätigt. Erreicht eine Kerze nach dem Einstieg Stopp und Ziel, zählt der Stopp. Je Richtung läuft höchstens ein Trade zur selben Zeit. Leerverkäufe gehen bei Trade Republic nur über Derivate. Gebühren, Spread und Steuern fehlen. Unter 5 Trades steht „–“.</div>';
+    return h;
+  }
+
+  // Ausstiegs-Test: dieselben Einstiege, verschiedene Ausstiege (wie am PC)
+  var nf2Max = new Intl.NumberFormat("de-DE", { maximumFractionDigits: 2 });
+  function ausstiegNamen() {
+    var A = D.ausstieg || {}, f = nf2Max;
+    return {
+      kauf: [["zone", "Verkaufszone", "bisher"], ["mitte", "Mitte der Spanne", "Rang " + A.mitte],
+        ["zone_stopp", "Verkaufszone + Stopp", f.format(A.stoppAtr) + " ATR"], ["zone_zeit", "Verkaufszone + Zeitstopp", A.zeitTage + " Handelstage"],
+        ["nachziehen", "Nachgezogener Stopp", f.format(A.nachziehAtr) + " ATR"], ["ziel", "Stopp + Ziel " + f.format(A.zielR) + " R", "Stopp " + f.format(A.zielStoppAtr) + " ATR"]],
+      ausbruch: [["bisher", "Zwei Ziele", "bisher"], ["ziel2", "Ziel 2 R", ""], ["ziel3", "Ziel 3 R", ""],
+        ["nachziehen", "Nachgezogener Stopp", f.format(A.nachziehAtr) + " ATR"], ["zeit", "Ziel 2 R + Zeitstopp", A.zeitKerzen + " Kerzen"]]
+    };
+  }
+  function aPz(x) { return x == null ? "–" : '<span class="' + kl(x) + '">' + pz(x / 100) + "</span>"; }
+  function aR(x) { return x == null ? "–" : '<span class="' + kl(x) + '">' + vorzeichen(x, 2) + "</span>"; }
+  function aZelle(oben, unten) { return '<td class="zahl">' + oben + (unten ? '<div class="unter">' + unten + "</div>" : "") + "</td>"; }
+  function aName(n) { return '<td class="aname">' + n[1] + (n[2] ? '<div class="unter">' + n[2] + "</div>" : "") + "</td>"; }
+  function aKopf(spalten) {
+    return '<div class="karte dicht tabrahmen"><table class="t ltest atest"><thead><tr><th>Ausstieg</th>' +
+      spalten.map(function (sp) { return '<th class="zahl">' + sp + "</th>"; }).join("") + "</tr></thead><tbody>";
+  }
+  function tabelleAusstiegKauf(q, alle) {
+    var namen = ausstiegNamen().kauf, beste = null;
+    namen.forEach(function (n) { var x = q.ausstiege[n[0]]; if (x && x.gesamt != null && (beste == null || x.gesamt > beste)) beste = x.gesamt; });
+    var h = aKopf([alle ? "Je Wert" : "Gesamt", "Trades", "Ø Trade", "Offen", "Tage"]);
+    namen.forEach(function (n) {
+      var x = q.ausstiege[n[0]]; if (!x) return;
+      var offen = alle ? String(x.offen) : (x.offen ? aPz(x.offen.rendite) : "–");
+      var offenUnter = alle ? (x.offen ? "Ø " + pz(x.offenSchnitt / 100) : "") : (x.offen ? "seit " + x.offen.tage + " T." : "");
+      var gesamt = aPz(x.gesamt);
+      if (x.gesamt != null && x.gesamt === beste) gesamt = "<b>" + gesamt + "</b>";
+      h += "<tr" + (n[0] === "zone" ? ' class="bisher"' : "") + ">" + aName(n) +
+        aZelle(gesamt, alle ? x.besser + " von " + q.werte : "") +
+        aZelle(String(x.n), x.n ? Math.round(100 * x.plus / x.n) + " % Plus" : "") +
+        aZelle(aPz(x.schnitt), x.min == null ? "" : "min. " + pz(x.min / 100)) +
+        aZelle(offen, offenUnter) +
+        aZelle(x.tage == null ? "–" : String(Math.round(x.tage)), "") + "</tr>";
+    });
+    return h + TEST_FUSS;
+  }
+  function tabelleAusstiegAusbruch(q) {
+    var namen = ausstiegNamen().ausbruch, beste = null;
+    namen.forEach(function (n) { var x = q[n[0]]; if (x && x.n >= 5 && (beste == null || x.summeR / x.n > beste)) beste = x.summeR / x.n; });
+    var h = aKopf(["Ø R", "Ø alle", "Trades", "Offen", "Kerzen"]);
+    namen.forEach(function (n) {
+      var x = q[n[0]]; if (!x) return;
+      var er = x.n >= 5 ? x.summeR / x.n : null, alleN = x.n + x.offen, mit = alleN >= 5 ? (x.summeR + x.offenR) / alleN : null;
+      var erText = aR(er);
+      if (er != null && er === beste) erText = "<b>" + erText + "</b>";
+      h += "<tr" + (n[0] === "bisher" ? ' class="bisher"' : "") + ">" + aName(n) +
+        aZelle(erText, "") + aZelle(aR(mit), "") +
+        aZelle(String(x.n), x.n ? Math.round(100 * x.plus / x.n) + " % Treffer" : "") +
+        aZelle(String(x.offen), x.offen ? "Ø " + vorzeichen(x.offenR / x.offen, 2) + " R" : "") +
+        aZelle(x.n ? nf1.format(x.kerzen / x.n) : "–", "") + "</tr>";
+    });
+    return h + TEST_FUSS;
+  }
+  function ausstiegHtml(w) {
+    var A = D.ausstieg || {}, alle = D.ausstiegAlle || {}, v = Z.avar === "ausbruch" ? "ausbruch" : "kauf", f = nf2Max;
+    var h = '<div class="werkzeuge">' + segmentUmbruch("avar", [["kauf", "Einstieg Kaufzone"], ["ausbruch", "Einstieg Ausbruch"]], v);
+    if (v === "kauf") {
+      h += "</div>" + '<div class="klein testtext">Gekauft wird wie im Wellen-Test zum Schlusskurs, sobald der Rang bis ' + D.zoneTief + " fällt. Die Zeilen zeigen sechs Arten, wieder zu verkaufen. " +
+        "Nach einem Verkauf wird erst wieder gekauft, wenn der Rang zwischendurch über " + D.zoneTief + " lag. ATR ist die übliche Tagesschwankung (Schnitt der letzten " + A.atrTage + " Tage).</div>";
+      var t = w.ausstieg;
+      if (!t) h += '<div class="karte leer">Für den Test braucht der Wert mehr als ' + D.fenster + " Tage gespeicherte Kurse.</div>";
+      else h += '<div class="vergleich">Dieser Wert, ' + datumDe(t.von) + " bis " + datumDe(t.bis) + ". Kaufen und halten: " + aPz(t.kaufen_halten) + "</div>" + tabelleAusstiegKauf(t, false);
+      if (alle.kauf) h += '<div class="vergleich">Alle deine Werte (' + alle.kauf.werte + "). Kaufen und halten im Schnitt: " + aPz(alle.kauf.halten) + " je Wert</div>" + tabelleAusstiegKauf(alle.kauf, true);
+      h += '<details class="mehr"><summary>Ausstiege und Spalten</summary><div class="klein spalten">' +
+        "<p><b>Verkaufszone</b>: die bisherige Regel, Verkauf ab Rang " + D.zoneHoch + ". <b>Mitte der Spanne</b>: Verkauf schon ab Rang " + A.mitte + ". <b>+ Stopp</b>: dazu ein fester Stopp " + f.format(A.stoppAtr) + " ATR unter dem Kauf. " +
+        "<b>+ Zeitstopp</b>: spätestens nach " + A.zeitTage + " Handelstagen (etwa 3 Monate). <b>Nachgezogener Stopp</b>: kein Kursziel, der Stopp läuft " + f.format(A.nachziehAtr) + " ATR unter dem höchsten Kurs seit dem Kauf mit und sinkt nie. " +
+        "<b>Stopp + Ziel</b>: Stopp " + f.format(A.zielStoppAtr) + " ATR unter dem Kauf, Ziel beim " + f.format(A.zielR) + "-fachen Abstand darüber.</p>" +
+        "<p><b>Trades</b>: abgeschlossene Trades, darunter der Anteil mit Gewinn. <b>Ø Trade</b>: Durchschnitt je abgeschlossenem Trade, darunter der schlechteste. <b>Tage</b>: durchschnittliche Haltedauer. <b>Offen</b>: Käufe, die bis heute nicht verkauft sind, zum letzten Kurs.</p>" +
+        "<p><b>Gesamt</b> und <b>Je Wert</b>: alle Trades hintereinander, der offene zum letzten Kurs; das lässt sich mit kaufen und halten vergleichen. Über alle Werte der Durchschnitt je Wert, darunter bei wie vielen Werten das mehr brachte als kaufen und halten. Fett: der beste Ausstieg. " +
+        "Eine hohe Trefferquote allein sagt wenig: Ohne Stopp endet fast jeder abgeschlossene Trade im Plus, die Verluste stecken in den offenen.</p></div></details>";
+      h += '<div class="meldung">Rückblick auf vergangene Kurse, keine Prognose. Stopps und Ziele gelten im Lauf des Tages; öffnet der Kurs schon unter dem Stopp, zählt der Eröffnungskurs. Erreicht ein Tag Stopp und Ziel, zählt der Stopp. Die Einstellungen sind vorher festgelegt, nicht an deinen Kursen ausgesucht. Gebühren, Steuern und Dividenden fehlen.</div>';
+      return h;
+    }
+    var aus = alle.ausbruch || {}, eigene = (w.kerzen && w.kerzen.atest) || {};
+    var raster = RASTER_REIHE.filter(function (x) { return aus[x] || eigene[x]; });
+    if (!raster.length) return h + '</div><div class="karte leer">Keine Kerzen für den Test.</div>';
+    var r = raster.indexOf(Z.araster) >= 0 ? Z.araster : raster[0];
+    h += segment("araster", raster.map(function (x) { return [x, RASTER_NAME[x]]; }), r) + "</div>";
+    h += '<div class="klein testtext">Einstieg und Anfangsstopp wie im Trendlinien-Test bei „Ausbruch und Retest“, hier mit fünf Arten auszusteigen. Ergebnis in R, also in Vielfachen des Risikos vom Einstieg bis zum Anfangsstopp. Gebrochene Aufwärtslinien spiegelbildlich als Leerverkauf.</div>';
+    h += '<div class="vergleich">Dieser Wert, ' + RASTER_TEXT[r] + ":</div>" +
+      (eigene[r] ? tabelleAusstiegAusbruch(eigene[r]) : '<div class="kleiner" style="margin:0 4px 6px">Bei diesem Wert gab es in diesem Raster keinen Einstieg nach Ausbruch und Retest.</div>');
+    if (aus[r]) h += '<div class="vergleich">Alle deine Werte (' + aus[r].werte + "):</div>" + tabelleAusstiegAusbruch(aus[r].ausstiege);
+    h += '<details class="mehr"><summary>Ausstiege und Spalten</summary><div class="klein spalten">' +
+      "<p><b>Zwei Ziele</b>: wie im Trendlinien-Test je die Hälfte an den beiden jüngsten Berührungspunkten der Linie, danach Stopp auf den Einstieg. <b>Ziel 2 R</b>, <b>Ziel 3 R</b>: die ganze Position beim doppelten bzw. dreifachen Risiko. " +
+      "<b>Nachgezogener Stopp</b>: kein Kursziel, der Stopp läuft " + f.format(A.nachziehAtr) + " ATR hinter dem besten Kurs mit, nie hinter den Anfangsstopp zurück. <b>Zeitstopp</b>: Ziel 2 R, spätestens nach " + A.zeitKerzen + " Kerzen.</p>" +
+      "<p><b>Trades</b>: abgeschlossene Trades, darunter der Anteil mit Gewinn. <b>Ø R</b>: Durchschnitt je Trade, unter 5 Trades „–“; fett der beste Ausstieg. <b>Kerzen</b>: durchschnittlich gehalten. <b>Offen</b>: Trades ohne Stopp oder Ziel bis heute, darunter ihr Stand in R. <b>Ø alle</b>: Ø R einschließlich der offenen.</p></div></details>";
+    h += '<div class="meldung">Rückblick auf vergangene Kurse, keine Prognose. Kurslücken zählen mit: Öffnet eine Kerze schon jenseits von Stopp oder Ziel, gilt ihr Eröffnungskurs; deshalb weicht „Zwei Ziele“ leicht vom Trendlinien-Test ab. Erreicht eine Kerze Stopp und Ziel, zählt der Stopp. Leerverkäufe gehen bei Trade Republic nur über Derivate. Gebühren, Spread und Steuern fehlen.</div>';
     return h;
   }
 
@@ -1505,6 +1601,7 @@
       "<h3>Tests</h3><p><b>Wellen-Test</b>: spielt die Zonenregel (Kauf bis Rang " + D.zoneTief + ", Verkauf ab Rang " + D.zoneHoch + ") auf den gespeicherten Kursen durch, zum Schlusskurs, ohne Gebühren, Steuern und Dividenden.</p>" +
       "<p><b>Lücken</b>: was nach den Fair Value Gaps eines Werts geschah, je Raster und über alle deine Werte. „Abpraller“: Der Kurs kam in die Lücke zurück und lief danach eine Lückenhöhe weiter, bevor er sie durchquerte. „Einstieg Mitte“: Kauf in der Mitte der Lücke mit Stopp und Kursziel.</p>" +
       "<p><b>Trendlinien</b>: drei Lesarten mit den Linien aus dem Chart. „Abprall an Marke“ (Strategie 1), „Jeder Abprall“ ohne Marke und „Ausbruch und Retest“ (Strategie 2). Der Test kennt an jedem Tag nur, was bis dahin feststand.</p>" +
+      "<p><b>Ausstieg</b>: hält den Einstieg fest und vergleicht, wie man wieder aussteigt. Beim Einstieg Kaufzone (wie im Wellen-Test) sechs Arten zu verkaufen, darunter die bisherige Verkaufszone, ein fester und ein nachgezogener Stopp nach der ATR (der üblichen Schwankung je Kerze) und ein Zeitstopp, in Prozent und verglichen mit kaufen und halten. Beim Einstieg Ausbruch und Retest (wie im Trendlinien-Test) fünf Arten, in R je Raster.</p>" +
       "<p>Der wichtigste Teil ist jeweils der Vergleich mit zufällig gewählten Stellen derselben Reihe: Liegen Ergebnis und Vergleich nah beieinander, war die Regel bei diesen Kursen nicht besser als Zufall. Alles sind Rückblicke, keine Prognosen.</p>" +
       "<h3>Fairer Wert</h3><p>Zweistufiges DCF auf den freien Cashflow, bei Versicherern und Banken auf die Dividenden. Konservativ: halbes Wachstum, Zins plus 1 Punkt, ewig 1,5 %. Optimistisch: Wachstum mal 1,25, Zins minus 1 Punkt, ewig 2,5 %. Eine Bandbreite, kein Kursziel.</p>" +
       "<h3>Verkauf rechnen und Zielkurs</h3><p>Verkauft werden zuerst die ältesten Kaufposten (FIFO). Aktiengewinne werden erst mit dem Aktienverlusttopf, dann mit dem allgemeinen Topf, dann mit dem Sparerpauschbetrag verrechnet. Aktienfonds 30 %, Mischfonds 15 % steuerfrei. 25 % Kapitalertragsteuer, 5,5 % Soli darauf, Kirchensteuer nach Ertrag geteilt durch (4 plus Satz). Der Zielkurs ist der kleinste Kurs, bei dem nach Kosten und Steuern mindestens der Wunschgewinn bleibt.</p>" +
