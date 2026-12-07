@@ -104,6 +104,8 @@ a { color: var(--serie); }
 .segment button { flex: 1; min-height: 36px; border: 0; background: none; border-radius: 9px; font-size: 14px; font-weight: 600; color: var(--ink2); padding: 0 6px; white-space: nowrap; }
 .segment button.aktiv { background: var(--flaeche); color: var(--ink); box-shadow: 0 1px 3px rgba(0,0,0,0.12); }
 .segment button:disabled { opacity: .4; }
+.segment.mehrzeilig { flex-wrap: wrap; }
+.segment.mehrzeilig button { flex: 1 1 30%; }
 .werkzeuge { display: grid; gap: 8px; margin-bottom: 12px; }
 .werkzeuge .zeile2 { display: flex; gap: 8px; }
 .werkzeuge .zeile2 > * { flex: 1; min-width: 0; }

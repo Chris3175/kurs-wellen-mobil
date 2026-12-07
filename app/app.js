@@ -40,7 +40,7 @@
   if (Z.lvar !== "mitte") Z.lvar = "abpraller";
   if (Z.lstopp !== "kerze") Z.lstopp = "kante";
   if (["marke", "abprall", "ausbruch"].indexOf(Z.tvar) < 0) Z.tvar = "marke";
-  if (["wellen", "luecken", "trend", "ausstieg"].indexOf(Z.test) < 0) Z.test = "wellen";
+  if (["wellen", "luecken", "trend", "ausstieg", "trendfolge"].indexOf(Z.test) < 0) Z.test = "wellen";
   if (Z.avar !== "ausbruch") Z.avar = "kauf";
   if (!RASTER_NAME[Z.araster]) Z.araster = "tag";
   ["hl", "fvg", "fvgtag", "tl", "ma", "vol"].forEach(function (k) { if (Z[k] == null) Z[k] = true; });
@@ -626,10 +626,10 @@
   function hatLueckenTest(w) { return !!(w && w.kerzen && w.kerzen.test && Object.keys(w.kerzen.test).length); }
   function hatTrendTest(w) { return !!(w && w.kerzen && w.kerzen.ttest && Object.keys(w.kerzen.ttest).length); }
   function testsHtml(w) {
-    var wahl = [["wellen", "Wellen"], ["luecken", "Lücken", !hatLueckenTest(w)], ["trend", "Trendlinien", !hatTrendTest(w)], ["ausstieg", "Ausstieg"]];
+    var wahl = [["wellen", "Wellen"], ["luecken", "Lücken", !hatLueckenTest(w)], ["trend", "Trendlinien", !hatTrendTest(w)], ["ausstieg", "Ausstieg"], ["trendfolge", "Trendfolge"]];
     var t = wahl.some(function (x) { return x[0] === Z.test && !x[2]; }) ? Z.test : "wellen";
-    return '<div class="werkzeuge">' + segment("test", wahl, t) + "</div>" +
-      (t === "luecken" ? lueckenHtml(w) : t === "trend" ? trendHtml(w) : t === "ausstieg" ? ausstiegHtml(w) : wellenHtml(w));
+    return '<div class="werkzeuge">' + segment("test", wahl, t).replace('class="segment"', 'class="segment mehrzeilig"') + "</div>" +
+      (t === "luecken" ? lueckenHtml(w) : t === "trend" ? trendHtml(w) : t === "ausstieg" ? ausstiegHtml(w) : t === "trendfolge" ? trendfolgeHtml(w) : wellenHtml(w));
   }
   // Umschalter mit laengeren Texten: duerfen auf schmalen Handys zweizeilig werden
   function segmentUmbruch(name, optionen, aktiv) { return segment(name, optionen, aktiv).replace('class="segment"', 'class="segment umbruch"'); }
@@ -755,8 +755,8 @@
   function aR(x) { return x == null ? "–" : '<span class="' + kl(x) + '">' + vorzeichen(x, 2) + "</span>"; }
   function aZelle(oben, unten) { return '<td class="zahl">' + oben + (unten ? '<div class="unter">' + unten + "</div>" : "") + "</td>"; }
   function aName(n) { return '<td class="aname">' + n[1] + (n[2] ? '<div class="unter">' + n[2] + "</div>" : "") + "</td>"; }
-  function aKopf(spalten) {
-    return '<div class="karte dicht tabrahmen"><table class="t ltest atest"><thead><tr><th>Ausstieg</th>' +
+  function aKopf(spalten, erste) {
+    return '<div class="karte dicht tabrahmen"><table class="t ltest atest"><thead><tr><th>' + (erste || "Ausstieg") + "</th>" +
       spalten.map(function (sp) { return '<th class="zahl">' + sp + "</th>"; }).join("") + "</tr></thead><tbody>";
   }
   function tabelleAusstiegKauf(q, alle) {
@@ -829,6 +829,68 @@
       "<b>Nachgezogener Stopp</b>: kein Kursziel, der Stopp läuft " + f.format(A.nachziehAtr) + " ATR hinter dem besten Kurs mit, nie hinter den Anfangsstopp zurück. <b>Zeitstopp</b>: Ziel 2 R, spätestens nach " + A.zeitKerzen + " Kerzen.</p>" +
       "<p><b>Trades</b>: abgeschlossene Trades, darunter der Anteil mit Gewinn. <b>Ø R</b>: Durchschnitt je Trade, unter 5 Trades „–“; fett der beste Ausstieg. <b>Kerzen</b>: durchschnittlich gehalten. <b>Offen</b>: Trades ohne Stopp oder Ziel bis heute, darunter ihr Stand in R. <b>Ø alle</b>: Ø R einschließlich der offenen.</p></div></details>";
     h += '<div class="meldung">Rückblick auf vergangene Kurse, keine Prognose. Kurslücken zählen mit: Öffnet eine Kerze schon jenseits von Stopp oder Ziel, gilt ihr Eröffnungskurs; deshalb weicht „Zwei Ziele“ leicht vom Trendlinien-Test ab. Erreicht eine Kerze Stopp und Ziel, zählt der Stopp. Leerverkäufe gehen bei Trade Republic nur über Derivate. Gebühren, Spread und Steuern fehlen.</div>';
+    return h;
+  }
+
+  // Trendfolge-Test (wie am PC)
+  var MONAT_DE = ["Jan.", "Feb.", "März", "Apr.", "Mai", "Juni", "Juli", "Aug.", "Sep.", "Okt.", "Nov.", "Dez."];
+  function monatDe(m) { return m ? MONAT_DE[+m.slice(5, 7) - 1] + " " + m.slice(0, 4) : "–"; }
+  function monatKurz(iso) { return iso ? iso.slice(5, 7) + "/" + iso.slice(2, 4) : "–"; }
+  function trendfolgeNamen() {
+    var T = D.trendfolge || {};
+    return [["kreuz", "Ø" + T.kurz + "/" + T.lang + "-Kreuz", "täglich"], ["linie", T.lang + "-Tage-Linie", "monatlich"],
+      ["momentum", "12-Monats-Trend", "monatlich"], ["hoch", "52-Wochen-Hoch", "6 Monate halten"]];
+  }
+  function tabelleTrendfolge(q, alle) {
+    var namen = trendfolgeNamen(), besteG = q.halten, besteR = q.haltenRueckgang;
+    namen.forEach(function (n) { var x = q.regeln[n[0]]; if (!x) return; besteG = Math.max(besteG, x.gesamt); besteR = Math.max(besteR, x.rueckgang); });
+    function fett(t, x, beste) { return x != null && x === beste ? "<b>" + t + "</b>" : t; }
+    var h = aKopf([alle ? "Je Wert" : "Gesamt", "Rückgang", "Markt", "Trades", alle ? "Ø Trade" : "Heute"], "Regel");
+    h += '<tr class="bisher"><td class="aname">Kaufen und halten<div class="unter">Vergleich</div></td>' +
+      aZelle(fett(aPz(q.halten), q.halten, besteG), "") + aZelle(fett(aPz(q.haltenRueckgang), q.haltenRueckgang, besteR), "") +
+      aZelle("100 %", "") + aZelle("–", "") + aZelle(alle ? "–" : "ja", "") + "</tr>";
+    namen.forEach(function (n) {
+      var x = q.regeln[n[0]]; if (!x) return;
+      h += "<tr>" + aName(n) +
+        aZelle(fett(aPz(x.gesamt), x.gesamt, besteG), alle ? x.besser + " von " + q.werte : "") +
+        aZelle(fett(aPz(x.rueckgang), x.rueckgang, besteR), alle ? x.wenigerRueckgang + " kleiner" : "") +
+        aZelle(Math.round(x.zeit) + " %", "") +
+        aZelle(String(x.n), x.n ? Math.round(100 * x.plus / x.n) + " % Plus" : "") +
+        (alle ? aZelle(aPz(x.schnitt), "") : aZelle(x.heute ? "ja" : "nein", x.heute && x.offen ? "seit " + monatKurz(x.offen.kauf) : "")) + "</tr>";
+    });
+    return h + TEST_FUSS;
+  }
+  function hochVergleich(q, alle) {
+    var x = q && q.regeln && q.regeln.hoch, T = D.trendfolge || {};
+    if (!x || q.beliebig == null || !x.n) return "";
+    return '<div class="kleiner" style="margin:6px 4px 0">52-Wochen-Hoch: im Schnitt ' + aPz(x.schnitt) + " je Trade" + (alle ? "" : " (" + x.n + (x.n === 1 ? " Trade" : " Trades") + ")") +
+      ". Zum Vergleich " + T.halteTage + " Handelstage ab einem beliebigen Tag: " + aPz(q.beliebig) + ".</div>";
+  }
+  function trendfolgeHtml(w) {
+    var T = D.trendfolge || {}, alle = D.trendfolgeAlle, rs = D.relStaerke, t = w.trendfolge;
+    var h = '<div class="klein testtext">Vier bekannte Trendregeln auf den Kursen dieses Werts, alle zum Schlusskurs; außerhalb des Markts bringt das Geld hier nichts. Zum Vergleich Kaufen und halten im selben Zeitraum. Trendfolge soll vor allem große Rückgänge vermeiden, deshalb steht neben dem Ergebnis der größte Rückgang.</div>';
+    if (!t) h += '<div class="karte leer">Für den Test braucht der Wert mehr als ' + T.hochTage + " Handelstage und 12 Monate gespeicherte Kurse.</div>";
+    else h += '<div class="vergleich">Dieser Wert, ' + datumDe(t.von) + " bis " + datumDe(t.bis) + ":</div>" + tabelleTrendfolge(t, false) + hochVergleich(t, false);
+    var st = rs && rs.stand, p = t && t.rs;
+    if (p && st) h += '<div class="vergleich">Relative Stärke heute: Platz ' + p.platz + " von " + p.von + " (" + aPz(p.rendite) + " von Ende " + monatDe(st.von) + " bis Ende " + monatDe(st.bis) + ")" +
+      (p.oben ? ", im stärksten Fünftel" : p.unten ? ", im schwächsten Fünftel" : "") + ".</div>";
+    if (alle) h += '<div class="vergleich">Alle deine Werte (' + alle.werte + ", je Wert eigener Zeitraum):</div>" + tabelleTrendfolge(alle, true) + hochVergleich(alle, true);
+    if (rs && rs.monate) {
+      var F = Math.round((T.fuenftel || 0.2) * 100), G = rs.gruppen;
+      h += '<div class="vergleich">Relative Stärke, ' + monatDe(rs.von) + " bis " + monatDe(rs.bis) + " (" + rs.monate + " Monate):</div>" + aKopf(["Gesamt", "Ø Monat", "Rückgang"], "Gruppe");
+      [["oben", "Stärkstes Fünftel", "obere " + F + " %"], ["alle", "Alle Werte", "gleich gewichtet"], ["unten", "Schwächstes Fünftel", "untere " + F + " %"]].forEach(function (g) {
+        var x = G[g[0]]; if (!x) return;
+        h += "<tr" + (g[0] === "alle" ? ' class="bisher"' : "") + '><td class="aname">' + g[1] + '<div class="unter">' + g[2] + "</div></td>" + aZelle(aPz(x.gesamt), "") + aZelle(aPz(x.schnitt), "") + aZelle(aPz(x.rueckgang), "") + "</tr>";
+      });
+      h += TEST_FUSS + '<div class="kleiner" style="margin:6px 4px 0">Das stärkste Fünftel lag in ' + rs.besser + " von " + rs.monate + " Monaten vor allen Werten.</div>";
+    }
+    h += '<details class="mehr"><summary>Regeln und Spalten</summary><div class="klein spalten">' +
+      "<p><b>Ø" + T.kurz + "/" + T.lang + "-Kreuz</b>: investiert, solange der " + T.kurz + "-Tage-Durchschnitt über dem " + T.lang + "-Tage-Durchschnitt liegt. <b>" + T.lang + "-Tage-Linie</b>: am Monatsende investiert, wenn der Kurs darüber liegt. " +
+      "<b>12-Monats-Trend</b>: am Monatsende investiert, wenn der Kurs höher steht als vor 12 Monaten. <b>52-Wochen-Hoch</b>: Kauf bei einem neuen Jahreshoch, Verkauf nach " + T.halteTage + " Handelstagen.</p>" +
+      "<p><b>Gesamt</b>: alle Trades hintereinander, der offene zum letzten Kurs. <b>Rückgang</b>: größter Rückgang des Depotwerts vom bisherigen Hoch. <b>Markt</b>: Anteil der Tage im Markt. <b>Heute</b>: ob die Regel zum letzten Kurs investiert ist, darunter seit wann (Monat/Jahr). " +
+      "Über alle Werte steht unter Je Wert, bei wie vielen Werten die Regel mehr brachte als kaufen und halten, unter Rückgang, bei wie vielen ihr Rückgang kleiner war. Fett: das beste Ergebnis und der kleinste Rückgang.</p>" +
+      "<p><b>Relative Stärke</b>: Am Ende jedes Monats werden alle Werte nach ihrer Rendite der letzten 12 Monate ohne den jüngsten Monat geordnet, das stärkste Fünftel wird den nächsten Monat zu gleichen Teilen gehalten. Mitgezählt wird ein Wert, sobald er 12 Monate Kurse hat.</p></div></details>";
+    h += '<div class="meldung">Rückblick auf vergangene Kurse, keine Prognose. Der Zeitraum ist kurz und war für die meisten Werte ein Aufwärtsmarkt; ihren Nutzen zeigt Trendfolge vor allem in langen Abwärtsphasen. Die Watchlist ist heute zusammengestellt, gut gelaufene Werte landen eher darauf; das schönt besonders die relative Stärke. Die Regeln sind vorher festgelegt. Gebühren, Steuern, Dividenden und Zinsen fehlen.</div>';
     return h;
   }
 
@@ -1602,6 +1664,7 @@
       "<p><b>Lücken</b>: was nach den Fair Value Gaps eines Werts geschah, je Raster und über alle deine Werte. „Abpraller“: Der Kurs kam in die Lücke zurück und lief danach eine Lückenhöhe weiter, bevor er sie durchquerte. „Einstieg Mitte“: Kauf in der Mitte der Lücke mit Stopp und Kursziel.</p>" +
       "<p><b>Trendlinien</b>: drei Lesarten mit den Linien aus dem Chart. „Abprall an Marke“ (Strategie 1), „Jeder Abprall“ ohne Marke und „Ausbruch und Retest“ (Strategie 2). Der Test kennt an jedem Tag nur, was bis dahin feststand.</p>" +
       "<p><b>Ausstieg</b>: hält den Einstieg fest und vergleicht, wie man wieder aussteigt. Beim Einstieg Kaufzone (wie im Wellen-Test) sechs Arten zu verkaufen, darunter die bisherige Verkaufszone, ein fester und ein nachgezogener Stopp nach der ATR (der üblichen Schwankung je Kerze) und ein Zeitstopp, in Prozent und verglichen mit kaufen und halten. Beim Einstieg Ausbruch und Retest (wie im Trendlinien-Test) fünf Arten, in R je Raster.</p>" +
+      "<p><b>Trendfolge</b>: vier bekannte Trendregeln (Ø50/200-Kreuz, 200-Tage-Linie und 12-Monats-Trend am Monatsende, Kauf beim 52-Wochen-Hoch für 6 Monate) im Vergleich mit Kaufen und halten, mit größtem Rückgang und Zeit im Markt. Über alle Werte dazu die relative Stärke: jeden Monat das stärkste Fünftel nach der Rendite der letzten 12 Monate ohne den jüngsten.</p>" +
       "<p>Der wichtigste Teil ist jeweils der Vergleich mit zufällig gewählten Stellen derselben Reihe: Liegen Ergebnis und Vergleich nah beieinander, war die Regel bei diesen Kursen nicht besser als Zufall. Alles sind Rückblicke, keine Prognosen.</p>" +
       "<h3>Fairer Wert</h3><p>Zweistufiges DCF auf den freien Cashflow, bei Versicherern und Banken auf die Dividenden. Konservativ: halbes Wachstum, Zins plus 1 Punkt, ewig 1,5 %. Optimistisch: Wachstum mal 1,25, Zins minus 1 Punkt, ewig 2,5 %. Eine Bandbreite, kein Kursziel.</p>" +
       "<h3>Verkauf rechnen und Zielkurs</h3><p>Verkauft werden zuerst die ältesten Kaufposten (FIFO). Aktiengewinne werden erst mit dem Aktienverlusttopf, dann mit dem allgemeinen Topf, dann mit dem Sparerpauschbetrag verrechnet. Aktienfonds 30 %, Mischfonds 15 % steuerfrei. 25 % Kapitalertragsteuer, 5,5 % Soli darauf, Kirchensteuer nach Ertrag geteilt durch (4 plus Satz). Der Zielkurs ist der kleinste Kurs, bei dem nach Kosten und Steuern mindestens der Wunschgewinn bleibt.</p>" +
