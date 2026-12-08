@@ -1,5 +1,5 @@
 // Service Worker: App offline verfuegbar, Daten zuerst aus dem Netz, sonst letzter Stand.
-var SCHALE = "kwm-schale-v6", DATEN = "kwm-daten-v1";
+var SCHALE = "kwm-schale-v7", DATEN = "kwm-daten-v1";
 var DATEIEN = ["./", "index.html", "app.css", "app.js", "krypto.js", "erloesrechner.js", "manifest.webmanifest",
   "icons/symbol-192.png", "icons/symbol-512.png", "icons/apple-touch-icon.png", "icons/favicon-32.png"];
 

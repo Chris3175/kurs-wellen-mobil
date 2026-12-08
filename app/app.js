@@ -179,6 +179,32 @@
   function abstandText(a) { return a == null ? "" : Math.abs(a) < 0.005 ? "Kurs etwa gleich" : "Kurs " + nf1.format(Math.abs(a) * 100) + " % " + (a < 0 ? "darunter" : "darüber"); }
   function branchenAnteil(b) { return branchenSumme ? (branchenWert[b] || 0) / branchenSumme : 0; }
 
+  // ---------- Ampel (wie im Dashboard am PC, ampel.py) ----------
+  var LICHTER = ["bewertung", "lage", "trend", "marke"], RUECK_LICHTER = ["lage", "trend", "marke"];
+  var LICHT = { bewertung: "Bewertung", lage: "Lage", trend: "Trend", marke: "Marke" };
+  var FARBE = { gruen: "grün", gelb: "gelb", rot: "rot" };
+  var FAIR_GRAU = { etf: "Fonds", negativ: "nicht sinnvoll", fehlend: "keine Daten", keins: "ausgenommen" };
+  function lichtKurz(w, n) {
+    var l = w.ampel && w.ampel[n];
+    if (!l || !l.f) {
+      if (n === "bewertung") return w.fair && w.fair.status !== "ok" ? FAIR_GRAU[w.fair.status] || "keine" : "keine";
+      if (n === "marke" && l && l.ohne) return "keine Hochs/Tiefs";
+      return "zu wenig Kurse";
+    }
+    if (n === "bewertung") return Math.abs(l.abstand) < 0.005 ? "etwa fair" : Math.round(Math.abs(l.abstand) * 100) + " % " + (l.abstand < 0 ? "unter" : "über") + " fair";
+    if (n === "lage") return "Rang " + Math.round(l.rang) + " · " + (l.zone === "tief" ? "Kaufzone" : l.zone === "hoch" ? "oberes Ende" : "Mitte");
+    if (n === "trend") return TREND[l.trend] || l.trend;
+    if (l.crv != null) return "Chance/Risiko " + nf1.format(l.crv);
+    return l.stuetze == null ? "kein Tief darunter" : "kein Hoch darüber";
+  }
+  function lichtPunkt(f) { return '<span class="licht ' + (f || "grau") + '"></span>'; }
+  function ampelPunkte(w) {
+    if (!w.ampel) return "";
+    return '<span class="ampel" aria-label="' + esc(LICHTER.map(function (n) { return LICHT[n] + " " + (w.ampel[n].f ? FARBE[w.ampel[n].f] : "grau"); }).join(", ")) + '">' +
+      LICHTER.map(function (n) { return lichtPunkt(w.ampel[n].f); }).join("") + "</span>";
+  }
+  function ampelWert(w) { return w.ampel ? w.ampel.gruen - w.ampel.rot + w.ampel.gruen / 10 : null; }
+
   function bereite() {
     jeId = {}; D.werte.forEach(function (w) { jeId[w.id] = w; });
     gehalten = D.werte.filter(hat);
@@ -238,6 +264,7 @@
       unter = p.wert != null ? eurKurz(p.wert) + ' · <span class="' + kl(p.gv) + '">' + pz(p.kosten ? p.gv / p.kosten : null) + "</span>" : nf4.format(w.stueck) + " Stk · kein Kurs";
     } else unter = esc(w.ticker || w.isin);
     terminTexte(w).forEach(function (t) { unter += " · " + t.kurz; });
+    if (w.ampel) unter = ampelPunkte(w) + unter;
     return '<li><button class="zeile' + (mitSpark === false ? " ohne-spark" : "") + '" data-id="' + esc(w.id) + '">' + glyph(w) +
       '<span class="zname"><b>' + esc(w.name) + "</b><small>" + unter + "</small></span>" +
       (mitSpark === false ? "" : '<span class="zspark">' + sparkline(w.serie && w.serie.slice(-130), 52, 26) + "</span>") +
@@ -256,7 +283,8 @@
       gv: [function (w) { var p = positionswerte(w); return p.gv != null && p.kosten ? p.gv / p.kosten : null; }, -1],
       rang: [function (w) { return w.rang; }, 1],
       fair: [fairAbstand, 1],
-      rsi: [function (w) { return w.rsi; }, 1]
+      rsi: [function (w) { return w.rsi; }, 1],
+      ampel: [ampelWert, -1]
     };
     var s = SORT[schluessel] || standard;
     return werte.slice().sort(function (a, b) {
@@ -376,7 +404,7 @@
   // ---------- Depot ----------
   function zeichneDepot(el) {
     var h = '<div class="werkzeuge">' + segment("dansicht", [["positionen", "Positionen"], ["branchen", "Branchen"]], Z.dansicht);
-    if (Z.dansicht === "positionen" && gehalten.length) h += auswahlFeld("dsort", [["standard", "Sortiert nach Wert"], ["name", "Name"], ["tag", "Tagesänderung"], ["gv", "Gewinn/Verlust in %"], ["rang", "Position im Jahr"], ["fair", "Abstand zum fairen Wert"], ["rsi", "RSI"]], Z.dsort, "Sortierung");
+    if (Z.dansicht === "positionen" && gehalten.length) h += auswahlFeld("dsort", [["standard", "Sortiert nach Wert"], ["name", "Name"], ["tag", "Tagesänderung"], ["gv", "Gewinn/Verlust in %"], ["rang", "Position im Jahr"], ["fair", "Abstand zum fairen Wert"], ["rsi", "RSI"], ["ampel", "Ampel, grün zuerst"]], Z.dsort, "Sortierung");
     h += "</div>";
     if (!gehalten.length) { el.innerHTML = h + '<div class="karte klein">Noch kein Depot-Import. depot_import.bat am PC holt den Bestand von Trade Republic.</div>'; return; }
     h += '<div class="abschnitt"><span>' + gehalten.length + " Positionen</span><span class=\"rechts\">" + eur(depotwert) + "</span></div>";
@@ -413,7 +441,7 @@
   function zeichneWatchlist(el) {
     el.innerHTML = '<div class="werkzeuge"><input type="search" class="suche" id="wl-suche" placeholder="Wert, Ticker oder ISIN suchen" aria-label="Suchen" value="' + esc(suche) + '">' +
       segment("wfilter", [["alle", "Alle"], ["signale", "Signale"], ["kauf", "Kaufzone"]], Z.wfilter) +
-      auswahlFeld("wsort", [["standard", "Sortiert nach Position im Jahr"], ["name", "Name"], ["tag", "Tagesänderung"], ["fair", "Abstand zum fairen Wert"], ["rsi", "RSI"]], Z.wsort, "Sortierung") +
+      auswahlFeld("wsort", [["standard", "Sortiert nach Position im Jahr"], ["name", "Name"], ["tag", "Tagesänderung"], ["fair", "Abstand zum fairen Wert"], ["rsi", "RSI"], ["ampel", "Ampel, grün zuerst"]], Z.wsort, "Sortierung") +
       '</div><div id="wl-liste"></div>';
     $("wl-suche").addEventListener("input", function () { suche = this.value.trim().toLowerCase(); zeichneWatchListe(); });
     zeichneWatchListe();
@@ -431,6 +459,9 @@
       '<div class="wpreis"><span class="gross">' + (w.kurs != null ? zahl(w.kurs) + (w.euro ? " €" : " " + esc(w.waehrung)) : "–") + "</span>" +
       '<span class="klein">heute <span class="' + kl(w.tag) + '">' + pz(w.tag) + '</span> · 12 Monate <span class="' + kl(w.jahr) + '">' + pz(w.jahr) + "</span></span></div>" +
       '<div class="wmarken">' + zoneHtml(w) + " " + terminAbzeichen(w) + "</div></div>";
+    if (w.ampel) h += '<div class="ampelzeile">' + LICHTER.map(function (n) {
+      return '<button type="button" data-aktion="tab" data-tab="ampel">' + lichtPunkt(w.ampel[n].f) + "<span><b>" + LICHT[n] + "</b><small>" + esc(lichtKurz(w, n)) + "</small></span></button>";
+    }).join("") + "</div>";
     if (hat(w)) {
       var p = positionswerte(w);
       h += '<div class="karte posgitter">' + [
@@ -443,11 +474,15 @@
     }
     h += '<div class="karte"><div class="charttools" id="charttools"></div>' +
       '<div class="chart" id="chart" role="img" aria-label="Kursverlauf"></div><div class="legende" id="legende"></div><div class="kleiner chartnotiz" id="chartnotiz"></div></div>';
-    var tabs = [["kennzahlen", "Kennzahlen"], ["fair", "Fairer Wert"]];
+    var tabs = [["kennzahlen", "Kennzahlen"]];
+    if (w.ampel) tabs.push(["ampel", "Ampel"]);
+    tabs.push(["fair", "Fairer Wert"]);
     if (w.ticker) tabs.push(["tests", "Tests"]);
     if (hat(w)) tabs.push(["verkauf", "Verkauf"]);
     var tab = tabs.some(function (t) { return t[0] === Z.tab; }) ? Z.tab : "kennzahlen";
-    h += '<div class="reiter">' + segment("tab", tabs, tab) + '</div><div id="panel"></div>';
+    var leiste = segment("tab", tabs, tab);
+    if (tabs.length > 4) leiste = leiste.replace('class="segment"', 'class="segment mehrzeilig"');   // passt am Handy nicht in eine Zeile
+    h += '<div class="reiter">' + leiste + '</div><div id="panel"></div>';
     el.innerHTML = h;
     chartGesten($("chart"));
     zeichneChart(w);
@@ -456,6 +491,7 @@
   function zeichnePanel(w, tab) {
     var el = $("panel");
     if (tab === "fair") el.innerHTML = fairHtml(w);
+    else if (tab === "ampel") el.innerHTML = ampelHtml(w);
     else if (tab === "tests") el.innerHTML = testsHtml(w);
     else if (tab === "verkauf") { el.innerHTML = rechnerHtml(); rechnerStart(w); }
     else el.innerHTML = kennzahlenHtml(w);
@@ -487,7 +523,10 @@
   }
   function aufAktion(a, el) {
     if (a === "alle-signale") { alleSignale = !alleSignale; zeichne(true); }
-    else if (a === "tab") { Z.tab = el.getAttribute("data-tab"); sichereZ(); markiereSegment("tab", Z.tab); zeichnePanel(auswahl, Z.tab); }
+    else if (a === "tab") {
+      Z.tab = el.getAttribute("data-tab"); sichereZ(); markiereSegment("tab", Z.tab); zeichnePanel(auswahl, Z.tab);
+      if (el.closest(".ampelzeile")) $("panel").scrollIntoView({ behavior: "smooth", block: "start" });
+    }
     else if (a === "vergessen") vergessen();
     else if (a === "neu-laden") neuLaden(false);
   }
@@ -546,6 +585,61 @@
         }).join("") + "</tbody></table></div></details>";
     }
     h += (w.hinweise || []).map(function (x) { return '<div class="meldung">' + esc(x) + "</div>"; }).join("");
+    return h;
+  }
+
+  function ampelHtml(w) {
+    var A = D.ampel || {}, a = w.ampel;
+    if (!a) return '<div class="karte leer">Ohne Ticker gibt es keine Ampel.</div>';
+    var nfk = new Intl.NumberFormat("de-DE", { maximumFractionDigits: 2 });
+    function nf2Max(x) { return nfk.format(x); }
+    function prozent(x) { return nf2Max(x * 100) + " %"; }
+    function lang(n) {
+      var l = a[n];
+      if (n === "bewertung") {
+        if (!l.f) return (w.fair && w.fair.text ? esc(w.fair.text) + ". " : "") + "Ohne fairen Wert in Euro bleibt das Licht grau, etwa bei Fonds.";
+        return "Kurs " + eur(w.kurs) + ", fairer Wert (neutral) " + eur(l.fair) + ". Grün ab " + prozent(A.fairGrenze) + " darunter (Sicherheitsabstand), rot ab " + prozent(A.fairGrenze) + " darüber.";
+      }
+      if (n === "lage") {
+        if (!l.f) return "Für die Lage braucht der Wert mindestens 30 Schlusskurse.";
+        return "Rang " + Math.round(l.rang) + " von 100 unter den Schlusskursen der letzten 12 Monate. Grün in der Kaufzone (bis Rang " + D.zoneTief + "), rot am oberen Ende (ab Rang " + D.zoneHoch + ")." +
+          (l.zone === "tief" && w.trend === "abwaerts" ? " Mit rotem Trend ist das die Warnung „Tief, Abwärtstrend“." : "");
+      }
+      if (n === "trend") {
+        var rs = w.trendfolge && w.trendfolge.rs;
+        return (l.f ? "" : "Für den Trend braucht der Wert 220 Schlusskurse. ") +
+          "Aufwärts (grün): Kurs über dem Durchschnitt der letzten 200 Schlusskurse, und der Durchschnitt ist in 20 Handelstagen um mehr als " + prozent(A.trendSchwelle / 100) + " gestiegen. Abwärts (rot): darunter und gefallen. Sonst seitwärts." +
+          (rs ? " Relative Stärke heute: Platz " + rs.platz + " von " + rs.von + (rs.oben ? ", stärkstes Fünftel" : rs.unten ? ", schwächstes Fünftel" : "") + " (zählt nicht zur Farbe)." : "");
+      }
+      if (!l.f) return l.ohne ? "In den letzten 12 Monaten gab es kein Hoch und kein Tief mit " + prozent(A.zigzag) + " Gegenbewegung." : "Für die Marke braucht der Wert mindestens " + A.atrTage + " Kerzen.";
+      var t = [];
+      t.push(l.stuetze != null ? "Stütze: Tief " + zahl(l.stuetze) + " vom " + datumDe(l.stuetzeDatum) + ". Stopp " + nf2Max(A.stoppAtr) + " ATR darunter bei " + zahl(l.stopp) + " (" + pz(l.risiko) + ", ATR " + zahl(l.atr) + ")."
+        : "Kein Tief der letzten 12 Monate liegt unter dem Kurs, es gibt keine Stütze für einen Stopp.");
+      t.push(l.ziel != null ? "Ziel: Hoch " + zahl(l.ziel) + " vom " + datumDe(l.zielDatum) + " (" + pz(l.chance) + ")." : "Kein Hoch der letzten 12 Monate liegt über dem Kurs, ein Ziel aus Marken gibt es nicht.");
+      if (l.crv != null) t.push("Chance/Risiko " + nf2.format(l.crv) + ".");
+      t.push("Grün ab " + nf2Max(A.crvGruen) + ", rot unter " + nf2Max(A.crvRot) + "; ohne Stütze rot, ohne Ziel gelb. Hochs und Tiefs wie im Chart.");
+      return t.join(" ");
+    }
+    function zelle(st) {
+      if (!st) return '<td class="zahl"><span class="kleiner">kein Tag</span></td>';
+      return aZelle(aPz(st.schnitt), Math.round(st.plus) + " %<br>" + nf4.format(st.n) + " T");
+    }
+    function tabelle(r) {
+      var h = '<div class="kleiner" style="margin:0 2px 6px">Alle Tage: Ø ' + aPz(r.alle.schnitt) + " in " + A.horizont + " Handelstagen, Median " + pz(r.alle.median / 100) + ", " + Math.round(r.alle.plus) + " % mit Gewinn, " + nf4.format(r.alle.n) + " Tage.</div>";
+      h += aKopf(["Grün", "Gelb", "Rot"], "Licht");
+      RUECK_LICHTER.forEach(function (n) { h += '<tr><td class="aname">' + LICHT[n] + "</td>" + ["gruen", "gelb", "rot"].map(function (f) { return zelle(r.lichter[n][f]); }).join("") + "</tr>"; });
+      h += "</tbody></table></div>" + aKopf(["0", "1", "2", "3"], "Grün") +
+        '<tr><td class="aname">Lage, Trend, Marke</td>' + r.gruen.map(zelle).join("") + "</tr></tbody></table></div>";
+      return h;
+    }
+    var h = '<div class="karte"><div class="klein" style="margin-bottom:4px">Vier Lichter, jedes für sich: grün spricht für Kauf oder Halten, rot dagegen, grau heißt ohne Daten. Sie werden nicht verrechnet und widersprechen sich oft.</div><div class="lichter">' +
+      LICHTER.map(function (n) { return '<div class="lzeile">' + lichtPunkt(a[n].f) + "<div><b>" + LICHT[n] + ": " + esc(lichtKurz(w, n)) + '</b><div class="kleiner">' + lang(n) + "</div></div></div>"; }).join("") + "</div></div>";
+    h += '<div class="vergleich">Rückblick: was der Kurs in den ' + A.horizont + " Handelstagen nach einem Tag mit dieser Farbe machte</div>";
+    if (a.rueck) h += '<div class="vergleich">Dieser Wert, Starttage ' + datumDe(a.rueck.von) + " bis " + datumDe(a.rueck.bis) + "</div>" + tabelle(a.rueck);
+    else h += '<div class="karte leer">Für den Rückblick braucht der Wert mehr als ein Jahr Kurse und ' + A.horizont + " Handelstage danach.</div>";
+    if (D.ampelAlle) h += '<div class="vergleich">Alle deine Werte zusammen (' + D.ampelAlle.werte + " Werte, Starttage " + datumDe(D.ampelAlle.von) + " bis " + datumDe(D.ampelAlle.bis) + ")</div>" + tabelle(D.ampelAlle);
+    h += '<div class="kleiner" style="margin:8px 2px;line-height:1.5">Je Zelle oben der Durchschnitt der Rendite vom Schlusskurs des Tags bis ' + A.horizont + " Handelstage später, darunter der Anteil der Tage mit Gewinn und die Zahl der Tage (T). Die Lichter jedes Tags stammen nur aus den Kursen bis zu diesem Tag. Unter <b>Grün</b> nach der Zahl grüner Lichter. Die Bewertung fehlt, weil es faire Werte nur für heute gibt.</div>" +
+      '<div class="meldung">Rückblick auf vergangene Kurse, keine Prognose. Nachbartage haben fast dieselbe Farbe und fast dieselbe Rendite; viele Tage sind weit weniger unabhängige Fälle, als die Zahl vermuten lässt. Die Watchlist ist heute zusammengestellt, der Zeitraum war meist ein Aufwärtsmarkt. Ohne Gebühren, Steuern und Dividenden.</div>';
     return h;
   }
 
@@ -1651,6 +1745,7 @@
     return "<h3>Zonen und Signale</h3>" +
       "<p>Die Position im Jahr ist der Rang des aktuellen Kurses unter allen Schlusskursen der letzten " + D.fenster + " Tage. Bis Rang " + D.zoneTief + " gilt ein Wert als Kaufzone, ab Rang " + D.zoneHoch + " als oberes Ende, bei Bestand als Verkaufszone. Fällt gleichzeitig der Durchschnitt der letzten 200 Tage, steht statt der Kaufzone die Warnung Tief, Abwärtstrend.</p>" +
       "<p>Signale sind Zonenwechsel seit dem letzten Lauf, Werte in der Kaufzone, Bestand in der Verkaufszone oder im Abwärtstrend und Termine in den nächsten " + WARN_TAGE + " Tagen." + (D.signaleFonds ? "" : " ETFs und Fonds stehen nicht in den Signalen, weil sie langfristig gehalten werden; ihre Zone zeigt der Wert selbst.") + "</p>" +
+      "<h3>Ampel</h3><p>Vier Lichter je Wert, als Zeile unter dem Kopf und als Punkte in den Listen, immer in der Reihenfolge Bewertung, Lage, Trend, Marke. Grün spricht für Kauf oder Halten, rot dagegen, grau heißt ohne Daten. <b>Bewertung</b>: grün ab " + Math.round(((D.ampel && D.ampel.fairGrenze) || 0.2) * 100) + " % unter dem neutralen fairen Wert, rot ab " + Math.round(((D.ampel && D.ampel.fairGrenze) || 0.2) * 100) + " % darüber. <b>Lage</b>: die Zone. <b>Trend</b>: grün aufwärts, rot abwärts. <b>Marke</b>: Chance/Risiko aus dem nächsten Tief unter dem Kurs (Stopp eine halbe ATR darunter) und dem nächsten Hoch darüber; grün ab 2, rot unter 1. Die Lichter werden nicht verrechnet. Der Reiter Ampel nennt die Zahlen dahinter und zeigt, was der Kurs in den 3 Monaten nach Tagen mit grünem, gelbem oder rotem Licht machte. Rückblick, keine Prognose.</p>" +
       "<h3>Kennzahlen</h3><p>RSI 14 Tage: unter 30 gilt als überverkauft, über 70 als überkauft. Größter Rückgang: stärkster Fall vom Hoch zum Tief in 12 Monaten. KGV: Kurs geteilt durch den Gewinn je Aktie des letzten Geschäftsjahrs.</p>" +
       "<h3>Chart</h3><p>Als Linie Tagesschlusskurse, bei 3 Jahren Wochenschlusskurse. „Kerzen“: eine Kerze je Tag (bis 6 Monate) oder je Woche (ab 1 Jahr), Körper von Eröffnung bis Schluss, Strich von Tief bis Hoch, grün bei Schluss über Eröffnung, rot darunter. ▲ und ▽ sind deine Käufe und Verkäufe laut Trade Republic.</p>" +
       "<p>H4, H1 und M5 sind Kerzen im Tagesverlauf: je 4 Stunden, je Stunde, je 5 Minuten. Die Zeiträume passen sich an: H4 1 oder 3 Monate, H1 1 Woche bis 1 Monat, M5 der letzte oder die letzten 3 Handelstage. Nächte und Wochenenden fehlen, eine dünne Linie trennt die Handelstage. Die Uhrzeiten sind deutsche Zeit, auch bei Werten aus New York. Diese Kerzen stammen vom letzten Lauf am PC; ein wenig gehandelter Wert hat bei M5 Lücken, weil es ohne Umsatz keine Kerze gibt.</p>" +

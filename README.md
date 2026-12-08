@@ -1,7 +1,7 @@
 # Kurs-Wellen mobil
 
 Das Dashboard von Kurs-Wellen als App für das Smartphone: Signale, Depot,
-Branchen, Watchlist, jeder Wert mit Chart, Kennzahlen, fairem Wert, den Tests
+Branchen, Watchlist, jeder Wert mit Chart, Ampel, Kennzahlen, fairem Wert, den Tests
 (Wellen, Lücken, Trendlinien, Ausstieg, Trendfolge) und Verkaufsrechner samt Zielkurs, dazu die
 Verkäufe mit Auswertung. Die Inhalte sind dieselben wie in
 `report/dashboard.html` am PC, die Bedienung ist für den Finger gebaut.
