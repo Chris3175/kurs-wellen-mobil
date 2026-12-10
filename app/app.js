@@ -43,7 +43,7 @@
   if (["wellen", "luecken", "trend", "ausstieg", "trendfolge"].indexOf(Z.test) < 0) Z.test = "wellen";
   if (Z.avar !== "ausbruch") Z.avar = "kauf";
   if (!RASTER_NAME[Z.araster]) Z.araster = "tag";
-  ["hl", "fvg", "fvgtag", "tl", "ma", "vol"].forEach(function (k) { if (Z[k] == null) Z[k] = true; });
+  ["hl", "fvg", "fvgtag", "tl", "ma", "vol", "rsi"].forEach(function (k) { if (Z[k] == null) Z[k] = true; });
   if (Z.tab === "wellen") Z.tab = "tests";     // frueher eigener Reiter, jetzt unter "Tests"
   Z.tab = Z.tab || "kennzahlen"; Z.dsort = Z.dsort || "standard"; Z.wsort = Z.wsort || "standard";
   Z.wfilter = Z.wfilter || "alle"; Z.dansicht = Z.dansicht || "positionen";
@@ -1061,6 +1061,39 @@
     }
     return { art: art, laengen: L, werte: werte };
   }
+  // RSI nach Wilder ueber 14 Schlusskurse des gezeigten Rasters, wie am PC (kennzahlen.rsi); bei Tagen
+  // aus Vorlauf und Serie, deshalb steht am letzten Tag der Wert der Kachel "RSI 14 Tage"
+  var RSI_LAENGE = 14, RSI_OBEN = 70, RSI_UNTEN = 30;
+  function rsiReihe(kurse, laenge) {
+    var aus = [], g = 0, v = 0, i;
+    for (i = 0; i < kurse.length; i++) aus.push(null);
+    if (kurse.length < laenge + 1) return aus;
+    for (i = 1; i <= laenge; i++) { var d = kurse[i] - kurse[i - 1]; g += Math.max(d, 0); v += Math.max(-d, 0); }
+    g /= laenge; v /= laenge;
+    aus[laenge] = v === 0 ? 100 : 100 - 100 / (1 + g / v);
+    for (i = laenge + 1; i < kurse.length; i++) {
+      var e = kurse[i] - kurse[i - 1];
+      g = (g * (laenge - 1) + Math.max(e, 0)) / laenge;
+      v = (v * (laenge - 1) + Math.max(-e, 0)) / laenge;
+      aus[i] = v === 0 ? 100 : 100 - 100 / (1 + g / v);
+    }
+    return aus;
+  }
+  function rsiDaten(w, cd) {
+    var art = cd.intra ? "intra" : cd.woche ? "woche" : "tag";
+    if (art === "intra") return { art: art, werte: rsiReihe(cd.alle.map(function (p) { return p[4]; }), RSI_LAENGE).slice(cd.versatz, cd.versatz + cd.punkte.length) };
+    var daten, kurse;
+    if (art === "woche") { daten = w.kerzen.woche.map(function (p) { return p[0]; }); kurse = w.kerzen.woche.map(function (p) { return p[4]; }); }
+    else {
+      var vor = w.vor || [];
+      daten = vor.map(function () { return null; }).concat(w.serie.map(function (p) { return p[0]; }));
+      kurse = vor.concat(w.serie.map(function (p) { return p[1]; }));
+    }
+    var r = rsiReihe(kurse, RSI_LAENGE), je = {};
+    daten.forEach(function (d, i) { if (d) je[d] = r[i]; });
+    return { art: art, werte: cd.punkte.map(function (p) { return je[p[0]] == null ? null : je[p[0]]; }) };
+  }
+  function rsiName(art) { return "RSI " + RSI_LAENGE + (art === "woche" ? " Wochen" : art === "intra" ? " Kerzen" : " Tage"); }
   function maName(art, l) { return "Ø " + l + (art === "woche" ? " Wochen" : art === "intra" ? " Kerzen" : " Tage"); }
   var nfMenge = new Intl.NumberFormat("de-DE", { maximumFractionDigits: 1 });
   function menge(v) { return v >= 1e6 ? nfMenge.format(v / 1e6) + " Mio." : v >= 1e4 ? nfMenge.format(v / 1e3) + " Tsd." : nf4.format(v); }
@@ -1109,6 +1142,7 @@
     var volDa = !!(volListe && volListe.some(function (p) { return p[5] != null; }));
     var knoepfe = [["ma", "Ø 50/200", !(w && w.serie && w.serie.length > 1)]];
     if (kerzeAn) knoepfe.push(["vol", "Volumen", !volDa]);
+    knoepfe.push(["rsi", "RSI", !(w && w.serie && w.serie.length > RSI_LAENGE)]);
     knoepfe.push(["hl", "Hochs/Tiefs", r !== "tag" && !k["hl_" + r]], ["fvg", "Fair Value Gaps", !k]);
     if (r !== "tag") knoepfe.push(["fvgtag", "Tages-Lücken", !(k && k.fvg)]);
     knoepfe.push(["tl", "Trendlinien", !(k && k.linien && k.linien[r] && k.linien[r].length)]);
@@ -1136,10 +1170,18 @@
       cd.punkte = cd.alle.slice(za, ze); cd.versatz = za;
     }
     if (!cd || cd.punkte.length < 2) {
+      chartEl.classList.remove("mitrsi");
       chartEl.innerHTML = '<div class="leer">' + (cd ? "Für diesen Zeitraum liegen zu wenige Kurse vor." : "Keine Kursdaten für diesen Wert.") + "</div>";
       $("legende").innerHTML = ""; $("chartnotiz").textContent = noten.join(" "); return;
     }
     var punkte = cd.punkte, kerze = cd.kerze, intra = cd.intra || null, n = punkte.length;
+    // RSI: eigener Streifen ganz unten; der Chart wird dafuer hoeher (Klasse mitrsi)
+    var rsi = Z.rsi ? rsiDaten(w, cd) : null;
+    if (rsi && !rsi.werte.some(function (v) { return v != null; })) {
+      noten.push(rsiName(rsi.art) + " fehlt: Dafür braucht es mehr als " + RSI_LAENGE + " Kurse vor dem Ausschnitt.");
+      rsi = null;
+    }
+    chartEl.classList.toggle("mitrsi", !!rsi);
     chartEl.setAttribute("aria-label", "Kursverlauf " + (intra ? RASTER_NAME[intra] + " " + Z.zri[intra] : Z.zr) + (kerze ? " als Kerzen" : " als Linie"));
     var B = chartEl.clientWidth || 320, H = chartEl.clientHeight || 240;
     var R = { l: 2, r: 50, o: 10, u: 24 }, plotB = B - R.l - R.r;
@@ -1147,7 +1189,9 @@
     var gezoomt = ausschnitt.gezoomt;
     // Volumen: eigener Streifen unter dem Kurs; U ist die Unterkante des Kursbereichs
     var volZeigen = kerze && Z.vol && punkte.some(function (p) { return p[5] != null; });
-    var VH = volZeigen ? Math.round((H - R.o - R.u) * 0.2) : 0, U = H - R.u - (VH ? VH + 8 : 0);
+    var RH = rsi ? Math.round((H - R.o - R.u) * 0.22) : 0, rsiUnten = H - R.u - 4, rsiOben = rsiUnten - RH;
+    var VH = volZeigen ? Math.round((H - R.o - R.u - (RH ? RH + 14 : 0)) * 0.2) : 0;
+    var U = H - R.u - (RH ? RH + 14 : 0) - (VH ? VH + 8 : 0);
     var t0 = intra ? 0 : Date.parse(punkte[0][0]), t1 = intra ? 1 : Date.parse(punkte[n - 1][0]);
     if (intra) {
       if (cd.tageDa < cd.tageGewollt && !gezoomt) noten.push(RASTER_TEXT[intra] + " liegen nur für " + (cd.tageDa === 1 ? "einen Handelstag" : cd.tageDa + " Handelstage") + " vor.");
@@ -1264,7 +1308,7 @@
     s += '<defs><clipPath id="preis-rahmen"><rect x="' + R.l + '" y="' + R.o + '" width="' + plotB + '" height="' + (U - R.o) + '"/></clipPath></defs>';
     if (VH) {
       // Volumen: Balken in der Farbe der Kerze, Hoehe im Verhaeltnis zum groessten im Ausschnitt
-      var vmax = 0, vy0 = H - R.u;
+      var vmax = 0, vy0 = H - R.u - (RH ? RH + 14 : 0);
       punkte.forEach(function (p) { if (p[5] > vmax) vmax = p[5]; });
       s += '<line x1="' + R.l + '" x2="' + (B - R.r) + '" y1="' + (vy0 - VH - 4) + '" y2="' + (vy0 - VH - 4) + '" stroke="var(--linie)"/>' +
         '<text x="' + (R.l + 2) + '" y="' + (vy0 - VH + 7) + '" font-size="10" fill="var(--ink3)">Volumen</text>' +
@@ -1275,6 +1319,32 @@
         s += '<rect x="' + (cx - kb / 2).toFixed(1) + '" y="' + (vy0 - hv).toFixed(1) + '" width="' + kb.toFixed(1) + '" height="' + hv.toFixed(1) +
           '" fill="' + (p[4] >= p[1] ? "var(--plus)" : "var(--minus)") + '" fill-opacity="0.4"/>';
       });
+    }
+    if (RH) {
+      // RSI: Linie zwischen 0 und 100, Hilfslinien bei 30 und 70; ueber 70 rot, unter 30 gruen gefuellt
+      var ry = function (v) { return rsiOben + (1 - v / 100) * RH; };
+      var y70 = ry(RSI_OBEN), y30 = ry(RSI_UNTEN), rLinie = "", rFlaeche = "", offen = false;
+      s += '<line x1="' + R.l + '" x2="' + (B - R.r) + '" y1="' + (rsiOben - 8) + '" y2="' + (rsiOben - 8) + '" stroke="var(--linie)"/>' +
+        '<rect x="' + R.l + '" y="' + y70.toFixed(1) + '" width="' + plotB + '" height="' + (y30 - y70).toFixed(1) + '" fill="var(--flaeche2)"/>' +
+        [RSI_OBEN, 50, RSI_UNTEN].map(function (v) {
+          return '<line x1="' + R.l + '" x2="' + (B - R.r) + '" y1="' + ry(v).toFixed(1) + '" y2="' + ry(v).toFixed(1) + '" stroke="var(--achse)"' + (v === 50 ? ' stroke-opacity="0.5"' : ' stroke-dasharray="3 3"') + "/>" +
+            (v === 50 ? "" : '<text x="' + (B - R.r + 6) + '" y="' + (ry(v) + 4).toFixed(1) + '" font-size="10" fill="var(--ink3)">' + v + "</text>");
+        }).join("") +
+        '<text x="' + (R.l + 2) + '" y="' + (rsiOben + 7) + '" font-size="10" fill="var(--ink3)">' + rsiName(rsi.art) + "</text>";
+      rsi.werte.forEach(function (v, i) {
+        if (v == null) { offen = false; return; }
+        var px = intra ? xi(i) : x(punkte[i][0]);
+        if (!offen) { offen = true; rLinie += "M"; rFlaeche += "M" + px.toFixed(1) + ",{Y}L"; }
+        else { rLinie += "L"; rFlaeche += "L"; }
+        rLinie += px.toFixed(1) + "," + ry(v).toFixed(1);
+        rFlaeche += px.toFixed(1) + "," + ry(v).toFixed(1);
+        if (i + 1 >= rsi.werte.length || rsi.werte[i + 1] == null) rFlaeche += "L" + px.toFixed(1) + ",{Y}Z";
+      });
+      s += '<defs><clipPath id="rsi-ueber"><rect x="' + R.l + '" y="' + rsiOben + '" width="' + plotB + '" height="' + (y70 - rsiOben).toFixed(1) + '"/></clipPath>' +
+        '<clipPath id="rsi-unter"><rect x="' + R.l + '" y="' + y30.toFixed(1) + '" width="' + plotB + '" height="' + (rsiUnten - y30).toFixed(1) + '"/></clipPath></defs>' +
+        '<path d="' + rFlaeche.split("{Y}").join(y70.toFixed(1)) + '" fill="var(--minus)" fill-opacity="0.3" clip-path="url(#rsi-ueber)"/>' +
+        '<path d="' + rFlaeche.split("{Y}").join(y30.toFixed(1)) + '" fill="var(--plus)" fill-opacity="0.3" clip-path="url(#rsi-unter)"/>' +
+        '<path d="' + rLinie + '" fill="none" stroke="var(--rsi)" stroke-width="1.5" stroke-linejoin="round" stroke-linecap="round"/>';
     }
     if (kerze) {
       punkte.forEach(function (p, i) {
@@ -1361,7 +1431,8 @@
     var letzt = punkte[n - 1];
     if (!kerze) s += '<circle cx="' + x(letzt[0]).toFixed(1) + '" cy="' + y(letzt[1]).toFixed(1) + '" r="4" fill="var(--serie)" stroke="var(--flaeche)" stroke-width="2"/>';
     s += '<g class="fk" style="display:none"><line class="fk-l" y1="' + R.o + '" y2="' + (H - R.u) + '" stroke="var(--ink3)"/>' +
-      (kerze ? "" : '<circle class="fk-p" r="5" fill="var(--serie)" stroke="var(--flaeche)" stroke-width="2"/>') + "</g>";
+      (kerze ? "" : '<circle class="fk-p" r="5" fill="var(--serie)" stroke="var(--flaeche)" stroke-width="2"/>') +
+      (RH ? '<circle class="fk-r" r="4" fill="var(--rsi)" stroke="var(--flaeche)" stroke-width="1.5"/>' : "") + "</g>";
     svg.innerHTML = s;
     chartEl.appendChild(svg);
     if (gezoomt) {
@@ -1370,7 +1441,7 @@
       chartEl.appendChild(zz);
     }
     var tip = document.createElement("div"); tip.className = "tip"; tip.style.display = "none"; chartEl.appendChild(tip);
-    var fk = svg.querySelector(".fk"), fkl = svg.querySelector(".fk-l"), fkp = svg.querySelector(".fk-p");
+    var fk = svg.querySelector(".fk"), fkl = svg.querySelector(".fk-l"), fkp = svg.querySelector(".fk-p"), fkr = svg.querySelector(".fk-r");
     var xs = punkte.map(function (p, i) { return intra ? xi(i) : x(p[0]); });
     tipBei = function (clientX) {
       var r = svg.getBoundingClientRect(), mx = clientX - r.left, i = 0, best = Infinity;
@@ -1378,6 +1449,11 @@
       var p = punkte[i], px = xs[i], schluss = kerze ? p[4] : p[1], py = y(schluss);
       fk.style.display = ""; fkl.setAttribute("x1", px); fkl.setAttribute("x2", px);
       if (fkp) { fkp.setAttribute("cx", px); fkp.setAttribute("cy", py); }
+      if (fkr) {
+        var rv = rsi.werte[i];
+        fkr.style.display = rv == null ? "none" : "";
+        if (rv != null) { fkr.setAttribute("cx", px); fkr.setAttribute("cy", ry(rv)); }
+      }
       var vergleich = w.kurs != null ? "heute " + pz(w.kurs / schluss - 1) : "", ereignis, kopf;
       if (intra) {
         ereignis = alleTrades.filter(function (tr) { return tr.i === i; }).map(function (tr) {
@@ -1399,6 +1475,7 @@
         if (mt.length) zusatz += '<br><span class="kleiner">' + mt.join(" · ") + "</span>";
       }
       if (VH && p[5] != null) zusatz += '<br><span class="kleiner">Volumen ' + menge(p[5]) + " Stück</span>";
+      if (RH && rsi.werte[i] != null) zusatz += '<br><span class="kleiner">' + rsiName(rsi.art) + " " + nf1.format(rsi.werte[i]) + ", " + rsiText(rsi.werte[i]) + "</span>";
       tip.innerHTML = kerze
         ? kopf + "<br>Eröffn. " + nf2.format(p[1]) + " · Hoch " + nf2.format(p[2]) + "<br>Tief " + nf2.format(p[3]) + " · <b>Schluss " + nf2.format(p[4]) + '</b><br><span class="kleiner">' + vergleich + "</span>" + zusatz + ereignis
         : kopf + " · <b>" + nf2.format(p[1]) + '</b><br><span class="kleiner">' + vergleich + "</span>" + zusatz + ereignis;
@@ -1412,6 +1489,7 @@
       ? '<span><i style="color:var(--plus);font-style:normal">▮</i> Schluss über Eröffnung</span><span><i style="color:var(--minus);font-style:normal">▮</i> darunter</span><span>' + (intra ? RASTER_TEXT[intra] : cd.woche ? "Wochenkerzen" : "Tageskerzen") + "</span>"
       : '<span class="lg-serie">' + (cd.woche ? "Wochenschluss" : "Schlusskurs") + "</span>";
     if (ma) maSichtbar.forEach(function (k) { lg += '<span class="lg-' + (k ? "malang" : "makurz") + '">' + maName(ma.art, ma.laengen[k]) + "</span>"; });
+    if (RH) lg += '<span class="lg-rsi">' + rsiName(rsi.art) + ", Linien 30 und 70</span>";
     if (medians.length) lg += '<span class="lg-median">übliches Tief/Hoch</span>';
     if ((w.kaeufe || []).length || (w.verkaeufe || []).length) lg += "<span>▲ Kauf ▽ Verkauf</span>";
     if (zielZeichnen) lg += '<span class="lg-ziel">Zielkurs</span>';
@@ -1868,6 +1946,7 @@
       "<p>H4, H1 und M5 sind Kerzen im Tagesverlauf: je 4 Stunden, je Stunde, je 5 Minuten. Die Zeiträume passen sich an: H4 1 oder 3 Monate, H1 1 Woche bis 1 Monat, M5 der letzte oder die letzten 3 Handelstage. Nächte und Wochenenden fehlen, eine dünne Linie trennt die Handelstage. Die Uhrzeiten sind deutsche Zeit, auch bei Werten aus New York. Diese Kerzen stammen vom letzten Lauf am PC; ein wenig gehandelter Wert hat bei M5 Lücken, weil es ohne Umsatz keine Kerze gibt.</p>" +
       "<p><b>Bedienung:</b> Antippen zeigt Datum und Kurse an dieser Stelle. Gedrückt halten und dann ziehen fährt die Kurse ab. Seitlich wischen verschiebt den Ausschnitt, zwei Finger zoomen. Der Knopf oben im Chart, zweimal schnell Antippen oder ein Tipp auf den Zeitraum stellt die Ansicht zurück. Verschieben geht so weit zurück, wie Kurse gespeichert sind: Kerzen 6 Monate, Linie 1 Jahr, Wochen 3 Jahre, H4 3 Monate, H1 1 Monat, M5 3 Handelstage.</p>" +
       "<h3>Durchschnitte und Volumen</h3><p><b>Ø 50/200</b>: der Durchschnitt der letzten 50 (lila) bzw. 200 (orange) Schlusskurse, für jeden Tag neu gerechnet. Der 200-Tage-Durchschnitt ist die bekannte „200-Tage-Linie“: Liegt der Kurs darüber und steigt die Linie, gilt der Wert als im Aufwärtstrend, darunter mit fallender Linie als im Abwärtstrend. Dieselbe Linie nutzt die Warnung „Tief, Abwärtstrend“. Die 50-Tage-Linie reagiert schneller. Kreuzt sie die 200-Tage-Linie von unten, heißt das „Golden Cross“, von oben „Death Cross“; beides läuft dem Kurs hinterher und ist kein sicheres Signal. In der Wochenansicht sind es 10 und 40 Wochen (etwa 50 und 200 Tage), bei H4, H1 und M5 50 und 200 Kerzen des Rasters. Reichen die gespeicherten Kurse nicht, fehlt die Linie, die Notiz unter dem Chart sagt es.</p>" +
+      "<p><b>RSI</b>: der Relative Strength Index nach Wilder als Linie im untersten Streifen. Er vergleicht die Kursgewinne der letzten 14 Kurse mit den Verlusten und liegt zwischen 0 und 100: über 70 gilt ein Wert als überkauft (rot gefüllt), unter 30 als überverkauft (grün gefüllt). Bei Tageskerzen und der Linie 14 Handelstage, in der Wochenansicht 14 Wochen, bei H4, H1 und M5 14 Kerzen des Rasters. Am letzten Tag steht derselbe Wert wie in der Kachel „RSI 14 Tage“. In starken Trends bleibt der RSI oft lange über 70 oder unter 30; das allein ist kein Signal.</p>" +
       "<p><b>Volumen</b> (nur bei Kerzen): die gehandelten Stück je Kerze als Balken unter dem Chart, grün bei steigender, rot bei fallender Kerze; rechts steht der größte Wert im Ausschnitt. Yahoo meldet das Volumen der Börse des Kürzels (bei .DE Xetra), Käufe über Trade Republic sind darin nicht enthalten. Bei ETFs ist das Börsenvolumen oft klein.</p>" +
       "<h3>Hochs, Tiefs und Fair Value Gaps</h3><p>Rotes ▼ und grünes ▲ sind bestätigte Hochs und Tiefs: Danach lief der Kurs mindestens 5 % in die Gegenrichtung. Das jüngste Extrem fehlt, bis das passiert. Die Regel ist dieselbe wie bei den Schwüngen im Report, einzelne Punkte können abweichen. Bei H4, H1 und M5 zählen Kerzenhoch und -tief, ab 3 % (H4), 1 % (H1) oder 0,2 % (M5) Gegenbewegung. Schwarze ▲ und weiße ▽ sind deine Trades.</p>" +
       "<p>Eine Fair Value Gap ist eine Lücke aus drei Kerzen: Das Tief der dritten liegt über dem Hoch der ersten (grün, steigend) oder ihr Hoch unter dem Tief der ersten (rot, fallend). Gezeigt werden offene Lücken im sichtbaren Kursbereich, bei Tageskerzen ab 1 % des Kurses, bei H4 ab 0,5 %, H1 ab 0,25 %, M5 ab 0,1 %. Bei H4, H1 und M5 zählen nur Kerzen, die direkt aufeinander folgen. „Tages-Lücken“ blendet dort zusätzlich die offenen Lücken aus den Tageskerzen ein, gestrichelt umrandet. Die letzte Kerze kann vorläufig sein, Lücken daraus können wieder verschwinden. Beides beschreibt vergangene Kurse und ist kein Signal.</p>" +
