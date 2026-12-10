@@ -47,6 +47,10 @@
   if (Z.tab === "wellen") Z.tab = "tests";     // frueher eigener Reiter, jetzt unter "Tests"
   Z.tab = Z.tab || "kennzahlen"; Z.dsort = Z.dsort || "standard"; Z.wsort = Z.wsort || "standard";
   Z.wfilter = Z.wfilter || "alle"; Z.dansicht = Z.dansicht || "positionen";
+  if (Z.vansicht !== "tagebuch") Z.vansicht = "verkaeufe";
+  if (Z.tbart !== "verkauf") Z.tbart = "kauf";
+  if (["offen", "eigene", "alle"].indexOf(Z.tbfilter) < 0) Z.tbfilter = "eigene";
+  if (Z.tbzeit !== "zeitnah") Z.tbzeit = "alle";
   function sichereZ() { sichere("kwm-ansicht-v1", Z); }
 
   // IndexedDB: der Schluessel als nicht exportierbares CryptoKey-Objekt
@@ -584,6 +588,7 @@
             '</td><td class="zahl">' + (v.halte == null ? "–" : v.halte) + "</td></tr>";
         }).join("") + "</tbody></table></div></details>";
     }
+    h += tbDiesesWerts(w);
     h += (w.hinweise || []).map(function (x) { return '<div class="meldung">' + esc(x) + "</div>"; }).join("");
     return h;
   }
@@ -1376,14 +1381,14 @@
       var vergleich = w.kurs != null ? "heute " + pz(w.kurs / schluss - 1) : "", ereignis, kopf;
       if (intra) {
         ereignis = alleTrades.filter(function (tr) { return tr.i === i; }).map(function (tr) {
-          return "<br>" + (tr.kauf ? "Kauf " : "Verkauf ") + nf4.format(tr.k.stueck) + " Stk zu " + nf2.format(tr.k.kurs) + " (" + tr.k.zeit.slice(11, 16) + " Uhr)";
+          return "<br>" + (tr.kauf ? "Kauf " : "Verkauf ") + nf4.format(tr.k.stueck) + " Stk zu " + nf2.format(tr.k.kurs) + " (" + tr.k.zeit.slice(11, 16) + " Uhr)" + tbTipp(w, tr.k, tr.kauf);
         }).join("");
         kopf = wochentag(p[0]) + " " + datumDe(p[0].slice(0, 10)) + ", ab " + p[0].slice(11, 16) + " Uhr";
       } else {
         var von = i > 0 ? punkte[i - 1][0] : addTage(p[0], -1);
         var imFenster = function (k) { return k.datum > von && k.datum <= p[0]; };
-        ereignis = (w.kaeufe || []).filter(imFenster).map(function (k) { return "<br>Kauf " + nf4.format(k.stueck) + " Stk zu " + nf2.format(k.kurs); }).join("") +
-          (w.verkaeufe || []).filter(imFenster).map(function (k) { return "<br>Verkauf " + nf4.format(k.stueck) + " Stk zu " + nf2.format(k.kurs); }).join("");
+        ereignis = (w.kaeufe || []).filter(imFenster).map(function (k) { return "<br>Kauf " + nf4.format(k.stueck) + " Stk zu " + nf2.format(k.kurs) + tbTipp(w, k, true); }).join("") +
+          (w.verkaeufe || []).filter(imFenster).map(function (k) { return "<br>Verkauf " + nf4.format(k.stueck) + " Stk zu " + nf2.format(k.kurs) + tbTipp(w, k, false); }).join("");
         kopf = (cd.woche ? "Woche bis " : "") + datumDe(p[0]);
       }
       ereignis += wenden.filter(function (k) { return intra ? k[0] === p[0] : k[0] > von && k[0] <= p[0]; })
@@ -1659,13 +1664,15 @@
   // ---------- Verkaeufe ----------
   var MONATE = ["Januar", "Februar", "März", "April", "Mai", "Juni", "Juli", "August", "September", "Oktober", "November", "Dezember"];
   function zeichneVerkaeufe(el) {
+    var umschalter = D.tagebuch ? '<div class="werkzeuge">' + segment("vansicht", [["verkaeufe", "Verkäufe"], ["tagebuch", "Tagebuch"]], Z.vansicht) + "</div>" : "";
+    if (D.tagebuch && Z.vansicht === "tagebuch") { el.innerHTML = umschalter + tagebuchHtml(); return; }
     var V = D.verkaeufe || { liste: [], summen: [] };
-    if (!V.liste || !V.liste.length) { el.innerHTML = '<div class="karte leer">Keine Verkäufe im Depot-Import. depot_import.bat am PC holt die Transaktionen von Trade Republic.</div>'; return; }
+    if (!V.liste || !V.liste.length) { el.innerHTML = umschalter + '<div class="karte leer">Keine Verkäufe im Depot-Import. depot_import.bat am PC holt die Transaktionen von Trade Republic.</div>'; return; }
     var jahre = V.summen.filter(function (z) { return !z.monat; });
     var jahr = jahre.some(function (z) { return z.jahr === Z.vjahr; }) ? Z.vjahr : jahre[0].jahr;
     var J = jahre.filter(function (z) { return z.jahr === jahr; })[0];
     function betrag(x) { return x == null ? "–" : '<span class="' + kl(x) + '">' + eurVz(x) + "</span>"; }
-    var h = '<div class="jahre" data-seg="vjahr">' + jahre.map(function (z) { return '<button type="button" data-wert="' + z.jahr + '"' + (z.jahr === jahr ? ' class="aktiv"' : "") + ">" + z.jahr + "</button>"; }).join("") + "</div>";
+    var h = umschalter + '<div class="jahre" data-seg="vjahr">' + jahre.map(function (z) { return '<button type="button" data-wert="' + z.jahr + '"' + (z.jahr === jahr ? ' class="aktiv"' : "") + ">" + z.jahr + "</button>"; }).join("") + "</div>";
     var zusatz = [];
     if (J.unbekannt) zusatz.push(J.unbekannt + " ohne Gewinnangabe");
     if (J.abweichungen) zusatz.push(J.abweichungen + (J.abweichungen === 1 ? " Abweichung" : " Abweichungen"));
@@ -1718,6 +1725,116 @@
     el.innerHTML = h;
   }
 
+
+  // ---------- Tagebuch ----------
+  var TB_TYP = { sparplan: "Sparplan", saveback: "Saveback" }, tbFuer = null, tbJe = {};
+  function tbListeJe(isin) {
+    var T = D && D.tagebuch; if (!T) return [];
+    if (tbFuer !== D) { tbFuer = D; tbJe = {}; T.trades.forEach(function (t) { (tbJe[t.isin] = tbJe[t.isin] || []).push(t); }); }
+    return tbJe[(isin || "").toUpperCase()] || [];
+  }
+  function tbZuTrade(w, k, kauf) {
+    var l = tbListeJe(w.isin), a = kauf ? "kauf" : "verkauf";
+    for (var i = 0; i < l.length; i++) if (l[i].a === a && l[i].d === k.datum && Math.abs(l[i].st - k.stueck) < 1e-6) return l[i];
+    return null;
+  }
+  function tbGrundText(t) { return t.typ !== "order" ? TB_TYP[t.typ] || "" : t.g; }
+  function tbTipp(w, k, kauf) { var t = tbZuTrade(w, k, kauf), g = t ? tbGrundText(t) : ""; return g ? " · " + esc(g) : ""; }
+  function tbWert(x, verkauf) { return x == null ? '<span class="kleiner">–</span>' : '<span class="' + kl(verkauf ? -x : x) + '">' + pz(x) + "</span>"; }
+  function tbStat(liste, feld, verkauf) {
+    var x = liste.map(function (t) { return t[feld]; }).filter(function (v) { return v != null; });
+    if (!x.length) return null;
+    var s = 0, gut = 0;
+    x.forEach(function (v) { s += v; if (verkauf ? v < 0 : v > 0) gut++; });
+    return { n: x.length, schnitt: s / x.length, gut: gut / x.length };
+  }
+  function tbTabelle(zeilen, verkauf, erste) {
+    var T = D.tagebuch, h = T.horizonte, lang = "n" + h[h.length - 1];
+    return aKopf(["1 Monat", "3 Monate", "Vergl."], erste) + zeilen.map(function (z) {
+      var l = z[1], unter = l.length + (l.length === 1 ? " Trade" : " Trades");
+      if (verkauf) {
+        var g = l.filter(function (t) { return t.gew != null; }), s = 0;
+        g.forEach(function (t) { s += t.gew; });
+        if (g.length) unter += '<br>Ø <span class="' + kl(s) + '">' + eurVz(s / g.length) + "</span> realisiert";
+      }
+      var b = l.filter(function (t) { return t[lang] != null && t.basis != null; }), bs = 0;
+      b.forEach(function (t) { bs += t.basis; });
+      return '<tr class="' + (z[2] || "") + '"><td class="aname">' + z[0] + '<div class="unter">' + unter + "</div></td>" +
+        h.map(function (x) {
+          var st = tbStat(l, "n" + x, verkauf);
+          return st ? aZelle(tbWert(st.schnitt, verkauf), st.n + " · " + Math.round(st.gut * 100) + " %") : '<td class="zahl"><span class="kleiner">–</span></td>';
+        }).join("") +
+        '<td class="zahl"><span class="kleiner">' + (b.length ? pz(bs / b.length) : "–") + "</span></td></tr>";
+    }).join("") + "</tbody></table></div>";
+  }
+  function tbZeileHtml(t) {
+    var verkauf = t.a === "verkauf", h = D.tagebuch.horizonte;
+    var amp = t.amp ? ' <span class="ampel">' + t.amp.map(lichtPunkt).join("") + "</span>" : "";
+    var grund = tbGrundText(t);
+    var text = grund ? "<b>" + esc(grund) + "</b>" + (t.no ? " · " + esc(t.no) : "") : (t.no ? esc(t.no) : '<span class="kleiner">kein Grund</span>');
+    if (t.g && t.zn === false) text += ' <span class="kleiner">(nachträglich)</span>';
+    return '<button class="vzeile tbzeile' + (t.typ === "order" && !t.g ? " tboffen" : "") + '"' + (t.id && jeId[t.id] ? ' data-id="' + esc(t.id) + '"' : "") + "><b>" + esc(t.name) + '</b><span class="zahl">' + tbWert(t["n" + h[h.length - 1]], verkauf) + "</span>" +
+      "<small>" + datumDe(t.d) + " · " + (verkauf ? "Verkauf " : "Kauf ") + nf4.format(t.st) + " zu " + (t.kurs != null ? nf2.format(t.kurs) : "–") + amp + '</small><small class="zahl">1 M ' + tbWert(t["n" + h[0]], verkauf) + "</small>" +
+      '<small class="tbtext">' + text + "</small></button>";
+  }
+  function tagebuchHtml() {
+    var T = D.tagebuch, verkauf = Z.tbart === "verkauf", art = Z.tbart, zeitnah = Z.tbzeit === "zeitnah";
+    var eig = T.trades.filter(function (t) { return t.typ === "order"; });
+    var nK = eig.filter(function (t) { return t.a === "kauf"; }).length, mit = eig.filter(function (t) { return t.g; });
+    var h = '<div class="karte klein">' + nK + " eigene Käufe und " + (eig.length - nK) + " Verkäufe, " + mit.length + " davon mit Grund (" +
+      mit.filter(function (t) { return t.zn === true; }).length + " zeitnah eingetragen). Eintragen geht nur am PC mit <b>tagebuch.bat</b>; hier steht der Stand vom letzten Lauf." +
+      (T.ohneEreignisse ? " all_events.json fehlte, Sparpläne sind deshalb nicht erkannt." : "") + "</div>";
+    h += '<div class="werkzeuge">' + segment("tbart", [["kauf", "Käufe"], ["verkauf", "Verkäufe"]], art) +
+      segment("tbzeit", [["alle", "Alle Gründe"], ["zeitnah", "Nur zeitnah eingetragene"]], Z.tbzeit) + "</div>";
+    var eigene = eig.filter(function (t) { return t.a === art; });
+    var gezaehlt = eigene.filter(function (t) { return t.g && (!zeitnah || t.zn === true); });
+    var namen = (T.gruende[art] || []).slice();
+    gezaehlt.forEach(function (t) { if (namen.indexOf(t.g) < 0) namen.push(t.g); });
+    var zeilen = namen.map(function (g) { return [esc(g), gezaehlt.filter(function (t) { return t.g === g; })]; }).filter(function (z) { return z[1].length; });
+    zeilen.push(["ohne Grund", eigene.filter(function (t) { return !t.g; }), "neben"]);
+    if (art === "kauf") ["sparplan", "saveback"].forEach(function (typ) {
+      var l = T.trades.filter(function (t) { return t.a === art && t.typ === typ; });
+      if (l.length) zeilen.push([TB_TYP[typ], l, "neben"]);
+    });
+    zeilen.push(["Alle eigenen", eigene, "summe"]);
+    h += '<div class="vergleich">Nach deinem Grund</div>' + tbTabelle(zeilen, verkauf, "Grund");
+    var mitAmp = eigene.filter(function (t) { return t.amp; }), az = [];
+    ["lage", "trend", "marke"].forEach(function (n, i) {
+      ["gruen", "gelb", "rot"].forEach(function (f) { az.push([lichtPunkt(f) + " " + LICHT[n] + " " + FARBE[f], mitAmp.filter(function (t) { return t.amp[i] === f; }), f === "gruen" ? "gruppe" : ""]); });
+    });
+    az.push(["Alle mit Ampel", mitAmp, "summe"]);
+    h += '<div class="vergleich">Nach der Ampel am Vortag</div>' + tbTabelle(az, verkauf, "Licht");
+    h += '<div class="kleiner" style="margin:8px 2px;line-height:1.5">' + (verkauf
+      ? "Kurs nach dem Verkauf, vom Verkaufskurs bis zum Schlusskurs 21 bzw. 63 Handelstage später. Grün heißt, er fiel danach: Der Verkauf war gut. Darunter die Zahl mit Kursen und der Anteil, bei dem der Kurs danach tiefer stand."
+      : "Vom Kaufkurs bis zum Schlusskurs 21 bzw. 63 Handelstage später. Darunter die Zahl mit Kursen und der Anteil im Plus.") +
+      " Vergl.: was dieselben Werte im Schnitt über " + T.vergleich + " Handelstage machten, von jedem Handelstag seit " + datumDe(T.vergleichAb) + " aus. Ampel am Vortag: Lage, Trend, Marke am Handelstag vor dem Trade. Nur eigene Trades; wenige Trades je Zeile sagen wenig.</div>";
+    var zaehl = { offen: 0, eigene: eig.length, alle: T.trades.length };
+    eig.forEach(function (t) { if (!t.g) zaehl.offen++; });
+    var liste = T.trades.filter(function (t) {
+      if (Z.tbfilter === "offen") return t.typ === "order" && !t.g;
+      if (Z.tbfilter === "eigene") return t.typ === "order";
+      return true;
+    }).slice().reverse();
+    h += '<div class="abschnitt"><span>Trades</span><span class="rechts">neueste zuerst</span></div>' +
+      '<div class="werkzeuge">' + segmentUmbruch("tbfilter", [["offen", "Ohne Grund (" + zaehl.offen + ")"], ["eigene", "Eigene (" + zaehl.eigene + ")"], ["alle", "Alle (" + zaehl.alle + ")"]], Z.tbfilter) + "</div>";
+    h += liste.length ? '<div class="karte dicht">' + liste.map(tbZeileHtml).join("") + "</div>"
+      : '<div class="karte leer">' + (Z.tbfilter === "offen" ? "Alle eigenen Trades haben einen Grund." : "Keine Trades im Depot-Import.") + "</div>";
+    return h;
+  }
+  function tbDiesesWerts(w) {
+    if (!D.tagebuch) return "";
+    var l = tbListeJe(w.isin).filter(function (t) { return t.typ === "order" || t.g; });
+    if (!l.length) return "";
+    var n = "n" + D.tagebuch.horizonte[D.tagebuch.horizonte.length - 1];
+    var mit = l.filter(function (t) { return t.g || t.no; }).length;
+    return '<details class="mehr"><summary>Tagebuch dieses Werts (' + mit + " von " + l.length + ' mit Eintrag)</summary><div class="karte dicht tabrahmen"><table class="t"><thead><tr><th>Trade</th><th class="zahl">3 Mon.</th><th>Grund</th></tr></thead><tbody>' +
+      l.slice().reverse().map(function (t) {
+        var verkauf = t.a === "verkauf";
+        return "<tr><td>" + datumDe(t.d) + '<div class="kleiner">' + (verkauf ? "Verkauf " : "Kauf ") + nf4.format(t.st) + " zu " + (t.kurs != null ? nf2.format(t.kurs) : "–") + '</div></td><td class="zahl">' + tbWert(t[n], verkauf) + "</td><td>" +
+          (t.g ? esc(t.g) : '<span class="kleiner">–</span>') + (t.no ? '<div class="kleiner">' + esc(t.no) + "</div>" : "") + "</td></tr>";
+      }).join("") + "</tbody></table></div></details>";
+  }
+
   // ---------- Mehr ----------
   function themaJetzt() { try { return localStorage.getItem("kwm-thema") || "auto"; } catch (e) { return "auto"; } }
   function setzeThema(t) {
@@ -1763,6 +1880,7 @@
       "<p>Der wichtigste Teil ist jeweils der Vergleich mit zufällig gewählten Stellen derselben Reihe: Liegen Ergebnis und Vergleich nah beieinander, war die Regel bei diesen Kursen nicht besser als Zufall. Alles sind Rückblicke, keine Prognosen.</p>" +
       "<h3>Fairer Wert</h3><p>Zweistufiges DCF auf den freien Cashflow, bei Versicherern und Banken auf die Dividenden. Konservativ: halbes Wachstum, Zins plus 1 Punkt, ewig 1,5 %. Optimistisch: Wachstum mal 1,25, Zins minus 1 Punkt, ewig 2,5 %. Eine Bandbreite, kein Kursziel.</p>" +
       "<h3>Verkauf rechnen und Zielkurs</h3><p>Verkauft werden zuerst die ältesten Kaufposten (FIFO). Aktiengewinne werden erst mit dem Aktienverlusttopf, dann mit dem allgemeinen Topf, dann mit dem Sparerpauschbetrag verrechnet. Aktienfonds 30 %, Mischfonds 15 % steuerfrei. 25 % Kapitalertragsteuer, 5,5 % Soli darauf, Kirchensteuer nach Ertrag geteilt durch (4 plus Satz). Der Zielkurs ist der kleinste Kurs, bei dem nach Kosten und Steuern mindestens der Wunschgewinn bleibt.</p>" +
+      "<h3>Tagebuch</h3><p>Unter Verkäufe, Umschalter Tagebuch. Zu jedem eigenen Kauf und Verkauf ein Grund aus einer festen Liste und eine Notiz; eintragen geht nur am PC über tagebuch.bat, hier stehen die Einträge vom letzten Lauf. Sparplan- und Saveback-Käufe erkennt das Programm selbst, sie zählen ohne Grund als eigene Gruppe. Die Auswertung zeigt je Grund und je Ampel-Licht am Vortag, wie sich der Kurs 21 und 63 Handelstage nach dem Trade entwickelte (bei Verkäufen: fiel er danach, war der Verkauf gut), verglichen mit dem Schnitt derselben Werte von jedem Handelstag aus. Gründe, die mehr als " + ((D.tagebuch && D.tagebuch.zeitnahTage) || 7) + " Tage nach dem Trade eingetragen wurden, gelten als nachträglich und lassen sich weglassen. Rückblick, keine Prognose.</p>" +
       "<h3>Verkäufe</h3><p>Gewinn je Verkauf aus den Daten von Trade Republic; zur Kontrolle rechnet das Programm jeden Verkauf selbst nach FIFO. Trefferquote: Anteil der Verkäufe mit Gewinn. Profitfaktor: Summe der Gewinne geteilt durch Summe der Verluste.</p>" +
       "<h3>Daten</h3><p>Das Handy zeigt den Stand des letzten Laufs von Kurs-Wellen am PC. Die Kurse sind nicht in Echtzeit. Ohne Netz zeigt die App den zuletzt geladenen Stand.</p>" +
       "<h3>Grenzen</h3><p>Der Rechner schätzt, die Bank rechnet verbindlich ab. Nicht berücksichtigt sind Erstattungen nach Verlusten, anrechenbare Quellensteuer und Kryptowerte. Nichts hier ist eine Kauf- oder Verkaufsempfehlung.</p>";

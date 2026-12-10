@@ -295,3 +295,11 @@ details.einstellungen .formular { padding-bottom: 12px; }
   .kacheln { grid-template-columns: repeat(3, 1fr); }
   .chart { height: 300px; }
 }
+/* Tagebuch */
+.tbzeile .tbtext { grid-column: 1 / -1; color: var(--ink); font-size: 13px; line-height: 1.4; }
+.tbzeile .tbtext b { white-space: normal; }
+.tbzeile .ampel { white-space: nowrap; }
+.tbzeile.tboffen { box-shadow: inset 3px 0 0 var(--warnung); }
+table.atest tr.neben td { color: var(--ink2); }
+table.atest tr.summe td { border-top: 1px solid var(--achse); }
+table.atest tr.gruppe td { border-top: 1px solid var(--achse); }
