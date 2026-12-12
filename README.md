@@ -10,7 +10,9 @@ Verkäufe mit Auswertung und das Trade-Tagebuch (nur lesen; eintragen geht am PC
 Der Chart kann wie am PC Linie, Tages- und Wochenkerzen sowie Kerzen im
 Tagesverlauf (H4, H1, M5) zeigen, dazu wahlweise Ø 50/200, Volumen,
 Hochs/Tiefs, Fair Value Gaps (auch die Lücken aus Tageskerzen) und
-Trendlinien. Bedienung: Antippen zeigt Datum und Kurs, gedrückt halten und
+Trendlinien. Bei Werten im Depot zeigt eine blaue Linie den Einstand je Stück
+mit Stückzahl und Gewinn oder Verlust; beim Antippen steht auch die
+Veränderung zum Vortag. Bedienung: Antippen zeigt Datum und Kurs, gedrückt halten und
 ziehen fährt die Kurse ab, seitlich wischen verschiebt, zwei Finger zoomen,
 zweimal Antippen oder der Knopf im Chart stellt den Zeitraum zurück.
 

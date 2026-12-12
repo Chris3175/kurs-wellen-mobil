@@ -1249,6 +1249,17 @@
     var zielZeichnen = zielKurs != null && hat(w) && zielKurs >= lo - spanne * 0.6 && zielKurs <= hi + spanne * 0.6;
     if (zielZeichnen) { lo = Math.min(lo, zielKurs); hi = Math.max(hi, zielKurs); }
     else if (zielKurs != null && hat(w)) noten.push("Zielkurs " + nf2.format(zielKurs) + " liegt außerhalb der Kursachse.");
+    // Einstand: dein Durchschnittskurs je Stueck wie in der Leiste darueber, nur bei Kursen in Euro.
+    // Liegt er weit ausserhalb des Kursbereichs, steht er als Schild am oberen oder unteren Rand.
+    var esPos = null;
+    if (hat(w) && w.euro) {
+      var pos = positionswerte(w);
+      if (pos.kosten > 0) {
+        esPos = { kurs: pos.kosten / w.stueck, gv: pos.gv, rand: 0 };
+        if (esPos.kurs >= lo - spanne * 0.6 && esPos.kurs <= hi + spanne * 0.6) { lo = Math.min(lo, esPos.kurs); hi = Math.max(hi, esPos.kurs); }
+        else esPos.rand = esPos.kurs > hi ? 1 : -1;
+      }
+    }
     var pad = (hi - lo) * (wenden.length ? 0.13 : 0.06) || 1; lo -= pad; hi += pad;   // Platz fuer Dreieck und Kurs
     function x(d) { return R.l + (Date.parse(d) - t0) / Math.max(1, t1 - t0) * plotB; }
     function xi(i) { return R.l + (i + 0.5) / n * plotB; }
@@ -1422,6 +1433,26 @@
       s += '<line x1="' + R.l + '" x2="' + (B - R.r) + '" y1="' + y(zielKurs).toFixed(1) + '" y2="' + y(zielKurs).toFixed(1) + '" stroke="var(--warnung)" stroke-width="1.5" stroke-dasharray="6 4"/>' +
         '<text x="' + (B - R.r - 4) + '" y="' + (y(zielKurs) - 5).toFixed(1) + '" font-size="11" font-weight="600" text-anchor="end" fill="var(--ink)">Zielkurs ' + nf2.format(zielKurs) + "</text>";
     }
+    if (esPos) {
+      // Linie mit Kursmarke an der Achse, links ein Schild mit Stueckzahl und Gewinn/Verlust zum aktuellen Kurs
+      var esY = esPos.rand > 0 ? R.o + 10 : esPos.rand < 0 ? U - 10 : y(esPos.kurs), esX = R.l + 4;
+      var esText = esPos.rand ? (esPos.rand > 0 ? "↑ " : "↓ ") + "Einstand " + nf2.format(esPos.kurs) : nf4.format(w.stueck) + " Stk";
+      var esGv = esPos.gv != null ? eurVz(esPos.gv) : "";
+      // Randschild rechtsbuendig; sonst links, aber nicht ueber der Beschriftung von uebliches Tief/Hoch
+      var esBreite = (esText.length + esGv.length + 3) * 6.6 + 12, esRechts = !!esPos.rand;
+      var esStoert = function (yy, xx) { return medians.some(function (m) { return Math.abs(yy - (y(m[0]) - 8)) < 19 && xx < R.l + 10 + (m[1].length + 10) * 6.2; }); };
+      if (!esRechts && esStoert(esY, esX)) esX = R.l + 105;
+      if (esRechts || esX + esBreite > B - R.r - 4) { esRechts = true; esX = Math.max(2, B - R.r - 4 - esBreite); }
+      if (esPos.rand && esStoert(esY, esX)) esY += esPos.rand > 0 ? 22 : -22;     // Randschild weicht nach innen aus
+      if (!esPos.rand) {
+        s += '<line x1="' + R.l + '" x2="' + (B - R.r) + '" y1="' + esY.toFixed(1) + '" y2="' + esY.toFixed(1) + '" stroke="var(--serie)" stroke-width="1.25"/>' +
+          '<rect x="' + (B - R.r + 2) + '" y="' + (esY - 8).toFixed(1) + '" width="' + (R.r - 3) + '" height="16" rx="3" fill="var(--serie)"/>' +
+          '<text x="' + (B - R.r + 5) + '" y="' + (esY + 4).toFixed(1) + '" font-size="11" font-weight="600" fill="#fff" style="font-variant-numeric:tabular-nums">' + nf2.format(esPos.kurs) + "</text>";
+      }
+      s += '<rect class="es-schild" x="' + esX.toFixed(1) + '" y="' + (esY - 9).toFixed(1) + '" width="' + esBreite.toFixed(1) + '"' + (esRechts ? ' data-rechts="' + (B - R.r - 4) + '"' : "") + ' height="18" rx="4" fill="var(--flaeche)" stroke="var(--serie)" stroke-width="1.25"/>' +
+        '<text class="es-text" x="' + (esX + 6) + '" y="' + (esY + 4).toFixed(1) + '" font-size="11" font-weight="600" fill="var(--ink)" style="font-variant-numeric:tabular-nums">' + esText +
+        (esGv ? ' · <tspan fill="' + (esPos.gv > 0 ? "var(--plus)" : esPos.gv < 0 ? "var(--minus)" : "var(--ink)") + '">' + esGv + "</tspan>" : "") + "</text>";
+    }
     trades.forEach(function (tr) {
       var mx = Math.max(R.l, Math.min(B - R.r, intra ? xi(tr.i) : x(tr.k.datum))), my = y(tr.k.kurs);
       s += tr.kauf
@@ -1435,6 +1466,16 @@
       (RH ? '<circle class="fk-r" r="4" fill="var(--rsi)" stroke="var(--flaeche)" stroke-width="1.5"/>' : "") + "</g>";
     svg.innerHTML = s;
     chartEl.appendChild(svg);
+    var esT = svg.querySelector(".es-text"), esR = svg.querySelector(".es-schild");
+    if (esT && esR) {
+      // Schild so breit wie der Text; ein rechtsbuendiges endet am rechten Rand des Kursbereichs
+      var esB = 0; try { esB = esT.getBBox().width; } catch (e) {}
+      if (esB > 0) {
+        esR.setAttribute("width", (esB + 12).toFixed(1));
+        var esRe = esR.getAttribute("data-rechts");
+        if (esRe) { var esNx = Math.max(2, +esRe - esB - 12); esR.setAttribute("x", esNx.toFixed(1)); esT.setAttribute("x", (esNx + 6).toFixed(1)); }
+      }
+    }
     if (gezoomt) {
       var zz = document.createElement("button"); zz.type = "button"; zz.className = "zoom-zurueck";
       zz.textContent = "Zeitraum " + (intra ? Z.zri[intra] : Z.zr) + " zeigen";
@@ -1455,6 +1496,13 @@
         if (rv != null) { fkr.setAttribute("cx", px); fkr.setAttribute("cy", ry(rv)); }
       }
       var vergleich = w.kurs != null ? "heute " + pz(w.kurs / schluss - 1) : "", ereignis, kopf;
+      // Veraenderung zum Schluss der vorigen Kerze (auch wenn sie links ausserhalb des Ausschnitts liegt)
+      var vor = cd.alle[cd.versatz + i - 1], vorS = vor ? (kerze ? vor[4] : vor[1]) : null, zumVor = "";
+      if (vorS > 0) {
+        var dv = schluss - vorS;
+        zumVor = "<br>" + (intra ? "zur Vorkerze " : cd.woche ? "zur Vorwoche " : "zum Vortag ") + '<span class="' + kl(dv) + '">' +
+          (Math.abs(dv) < 0.005 ? "±" : dv > 0 ? "+" : "−") + nf2.format(Math.abs(dv)) + " (" + pz(schluss / vorS - 1) + ")</span>";
+      }
       if (intra) {
         ereignis = alleTrades.filter(function (tr) { return tr.i === i; }).map(function (tr) {
           return "<br>" + (tr.kauf ? "Kauf " : "Verkauf ") + nf4.format(tr.k.stueck) + " Stk zu " + nf2.format(tr.k.kurs) + " (" + tr.k.zeit.slice(11, 16) + " Uhr)" + tbTipp(w, tr.k, tr.kauf);
@@ -1477,8 +1525,8 @@
       if (VH && p[5] != null) zusatz += '<br><span class="kleiner">Volumen ' + menge(p[5]) + " Stück</span>";
       if (RH && rsi.werte[i] != null) zusatz += '<br><span class="kleiner">' + rsiName(rsi.art) + " " + nf1.format(rsi.werte[i]) + ", " + rsiText(rsi.werte[i]) + "</span>";
       tip.innerHTML = kerze
-        ? kopf + "<br>Eröffn. " + nf2.format(p[1]) + " · Hoch " + nf2.format(p[2]) + "<br>Tief " + nf2.format(p[3]) + " · <b>Schluss " + nf2.format(p[4]) + '</b><br><span class="kleiner">' + vergleich + "</span>" + zusatz + ereignis
-        : kopf + " · <b>" + nf2.format(p[1]) + '</b><br><span class="kleiner">' + vergleich + "</span>" + zusatz + ereignis;
+        ? kopf + "<br>Eröffn. " + nf2.format(p[1]) + " · Hoch " + nf2.format(p[2]) + "<br>Tief " + nf2.format(p[3]) + " · <b>Schluss " + nf2.format(p[4]) + "</b>" + zumVor + '<br><span class="kleiner">' + vergleich + "</span>" + zusatz + ereignis
+        : kopf + " · <b>" + nf2.format(p[1]) + "</b>" + zumVor + '<br><span class="kleiner">' + vergleich + "</span>" + zusatz + ereignis;
       tip.style.display = "";
       var tx = px + 12; if (tx + tip.offsetWidth > B) tx = px - tip.offsetWidth - 12;
       if (tx < 0) tx = Math.max(0, B - tip.offsetWidth);
@@ -1493,6 +1541,7 @@
     if (medians.length) lg += '<span class="lg-median">übliches Tief/Hoch</span>';
     if ((w.kaeufe || []).length || (w.verkaeufe || []).length) lg += "<span>▲ Kauf ▽ Verkauf</span>";
     if (zielZeichnen) lg += '<span class="lg-ziel">Zielkurs</span>';
+    if (esPos && !esPos.rand) lg += '<span class="lg-einstand">dein Einstand ' + nf2.format(esPos.kurs) + "</span>";
     if (wenden.length) lg += '<span><i style="color:var(--minus);font-style:normal">▼</i> Hoch <i style="color:var(--plus);font-style:normal">▲</i> Tief</span>';
     if (fvgSichtbar) lg += '<span><i style="color:var(--plus);font-style:normal">▮</i> <i style="color:var(--minus);font-style:normal">▮</i> offene Fair Value Gaps (' + fvgSichtbar + ")</span>";
     if (fvgTagSichtbar) lg += '<span><i style="font-style:normal;letter-spacing:-1px">┆┆</i> Lücken aus Tageskerzen (' + fvgTagSichtbar + ")</span>";
@@ -1942,7 +1991,7 @@
       "<p>Signale sind Zonenwechsel seit dem letzten Lauf, Werte in der Kaufzone, Bestand in der Verkaufszone oder im Abwärtstrend und Termine in den nächsten " + WARN_TAGE + " Tagen." + (D.signaleFonds ? "" : " ETFs und Fonds stehen nicht in den Signalen, weil sie langfristig gehalten werden; ihre Zone zeigt der Wert selbst.") + "</p>" +
       "<h3>Ampel</h3><p>Vier Lichter je Wert, als Zeile unter dem Kopf und als Punkte in den Listen, immer in der Reihenfolge Bewertung, Lage, Trend, Marke. Grün spricht für Kauf oder Halten, rot dagegen, grau heißt ohne Daten. <b>Bewertung</b>: grün ab " + Math.round(((D.ampel && D.ampel.fairGrenze) || 0.2) * 100) + " % unter dem neutralen fairen Wert, rot ab " + Math.round(((D.ampel && D.ampel.fairGrenze) || 0.2) * 100) + " % darüber. <b>Lage</b>: die Zone. <b>Trend</b>: grün aufwärts, rot abwärts. <b>Marke</b>: Chance/Risiko aus dem nächsten Tief unter dem Kurs (Stopp eine halbe ATR darunter) und dem nächsten Hoch darüber; grün ab 2, rot unter 1. Die Lichter werden nicht verrechnet. Der Reiter Ampel nennt die Zahlen dahinter und zeigt, was der Kurs in den 3 Monaten nach Tagen mit grünem, gelbem oder rotem Licht machte. Rückblick, keine Prognose.</p>" +
       "<h3>Kennzahlen</h3><p>RSI 14 Tage: unter 30 gilt als überverkauft, über 70 als überkauft. Größter Rückgang: stärkster Fall vom Hoch zum Tief in 12 Monaten. KGV: Kurs geteilt durch den Gewinn je Aktie des letzten Geschäftsjahrs.</p>" +
-      "<h3>Chart</h3><p>Als Linie Tagesschlusskurse, bei 3 Jahren Wochenschlusskurse. „Kerzen“: eine Kerze je Tag (bis 6 Monate) oder je Woche (ab 1 Jahr), Körper von Eröffnung bis Schluss, Strich von Tief bis Hoch, grün bei Schluss über Eröffnung, rot darunter. ▲ und ▽ sind deine Käufe und Verkäufe laut Trade Republic.</p>" +
+      "<h3>Chart</h3><p>Als Linie Tagesschlusskurse, bei 3 Jahren Wochenschlusskurse. „Kerzen“: eine Kerze je Tag (bis 6 Monate) oder je Woche (ab 1 Jahr), Körper von Eröffnung bis Schluss, Strich von Tief bis Hoch, grün bei Schluss über Eröffnung, rot darunter. Die Farbe vergleicht also nur Anfang und Ende derselben Kerze, nicht den Vortag: Springt der Kurs über Nacht nach oben und gibt tagsüber etwas nach, ist die Kerze rot, obwohl der Tag im Plus schloss. Die Veränderung zum Vortag steht beim Antippen einer Kerze („zum Vortag“). Kürzel mit .DE sind Xetra-Kurse (9:00 bis 17:30 Uhr); LS Exchange bei Trade Republic handelt von 7:30 bis 23:00 Uhr, seine Kerzen sehen deshalb anders aus, besonders bei US-Aktien. ▲ und ▽ sind deine Käufe und Verkäufe laut Trade Republic. Bei Werten im Depot zeigt die blaue waagerechte Linie deinen Einstand je Stück, links mit Stückzahl und Gewinn oder Verlust zum aktuellen Kurs; liegt er weit außerhalb des Ausschnitts, steht er als Schild am Rand.</p>" +
       "<p>H4, H1 und M5 sind Kerzen im Tagesverlauf: je 4 Stunden, je Stunde, je 5 Minuten. Die Zeiträume passen sich an: H4 1 oder 3 Monate, H1 1 Woche bis 1 Monat, M5 der letzte oder die letzten 3 Handelstage. Nächte und Wochenenden fehlen, eine dünne Linie trennt die Handelstage. Die Uhrzeiten sind deutsche Zeit, auch bei Werten aus New York. Diese Kerzen stammen vom letzten Lauf am PC; ein wenig gehandelter Wert hat bei M5 Lücken, weil es ohne Umsatz keine Kerze gibt.</p>" +
       "<p><b>Bedienung:</b> Antippen zeigt Datum und Kurse an dieser Stelle. Gedrückt halten und dann ziehen fährt die Kurse ab. Seitlich wischen verschiebt den Ausschnitt, zwei Finger zoomen. Der Knopf oben im Chart, zweimal schnell Antippen oder ein Tipp auf den Zeitraum stellt die Ansicht zurück. Verschieben geht so weit zurück, wie Kurse gespeichert sind: Kerzen 6 Monate, Linie 1 Jahr, Wochen 3 Jahre, H4 3 Monate, H1 1 Monat, M5 3 Handelstage.</p>" +
       "<h3>Durchschnitte und Volumen</h3><p><b>Ø 50/200</b>: der Durchschnitt der letzten 50 (lila) bzw. 200 (orange) Schlusskurse, für jeden Tag neu gerechnet. Der 200-Tage-Durchschnitt ist die bekannte „200-Tage-Linie“: Liegt der Kurs darüber und steigt die Linie, gilt der Wert als im Aufwärtstrend, darunter mit fallender Linie als im Abwärtstrend. Dieselbe Linie nutzt die Warnung „Tief, Abwärtstrend“. Die 50-Tage-Linie reagiert schneller. Kreuzt sie die 200-Tage-Linie von unten, heißt das „Golden Cross“, von oben „Death Cross“; beides läuft dem Kurs hinterher und ist kein sicheres Signal. In der Wochenansicht sind es 10 und 40 Wochen (etwa 50 und 200 Tage), bei H4, H1 und M5 50 und 200 Kerzen des Rasters. Reichen die gespeicherten Kurse nicht, fehlt die Linie, die Notiz unter dem Chart sagt es.</p>" +
