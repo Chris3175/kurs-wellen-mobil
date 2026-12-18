@@ -1,0 +1,58 @@
+<!doctype html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Kurs-Wellen</title>
+<meta name="description" content="Depot und Watchlist von Kurs-Wellen für das Smartphone">
+<meta name="theme-color" content="#fcfcfb" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#1a1a19" media="(prefers-color-scheme: dark)">
+<meta name="robots" content="noindex, nofollow">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
+<meta name="apple-mobile-web-app-title" content="Kurs-Wellen">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icons/favicon-32.png" sizes="32x32">
+<link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
+<script>try { var t = localStorage.getItem("kwm-thema"); if (t) document.documentElement.setAttribute("data-theme", t); } catch (e) {}</script>
+<link rel="stylesheet" href="app.css">
+</head>
+<body>
+<div id="start" class="start">
+  <div class="startkarte">
+    <img src="icons/symbol-192.png" width="64" height="64" alt="" class="startsymbol">
+    <h1>Kurs-Wellen</h1>
+    <p class="klein" id="start-text">Daten werden geladen …</p>
+    <form id="sperre" hidden autocomplete="on">
+      <input type="text" name="username" value="kurs-wellen" autocomplete="username" hidden>
+      <label class="feldlabel" for="passwort">Passwort</label>
+      <input type="password" id="passwort" name="password" autocomplete="current-password" required>
+      <label class="schalter"><input type="checkbox" id="merken" checked> Auf diesem Gerät merken</label>
+      <button type="submit" class="knopf primaer" id="entsperren">Öffnen</button>
+      <p class="fehler" id="sperre-fehler" role="alert"></p>
+    </form>
+    <button type="button" class="knopf" id="erneut" hidden>Erneut versuchen</button>
+  </div>
+</div>
+
+<div id="app" class="app" hidden>
+  <header class="kopf" id="kopf">
+    <button class="kopfknopf" id="zurueck" aria-label="Zurück" hidden><svg width="22" height="22" viewBox="0 0 24 24" aria-hidden="true"><path d="M15 5l-7 7 7 7" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
+    <div class="kopftitel"><h1 id="titel">Heute</h1><div class="kopfsub" id="kopfsub"></div></div>
+    <button class="kopfknopf" id="neu-laden" aria-label="Daten neu laden"><svg width="20" height="20" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 12a8 8 0 1 1-2.34-5.66M20 4v5h-5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
+  </header>
+  <div class="offline" id="offline" hidden></div>
+  <main id="inhalt" class="inhalt"></main>
+  <nav class="leiste" id="leiste" aria-label="Bereiche">
+    <a href="#heute" data-r="heute"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 13h4l2-6 4 12 2-6h4" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg><span>Heute</span></a>
+    <a href="#depot" data-r="depot"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 8h16v11H4zM9 8V5h6v3" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/></svg><span>Depot</span></a>
+    <a href="#watchlist" data-r="watchlist"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2.5 12s3.5-6.5 9.5-6.5S21.5 12 21.5 12 18 18.5 12 18.5 2.5 12 2.5 12z" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/><circle cx="12" cy="12" r="2.8" fill="none" stroke="currentColor" stroke-width="2"/></svg><span>Watchlist</span></a>
+    <a href="#verkaeufe" data-r="verkaeufe"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 19V11M12 19V5M19 19v-6" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"/></svg><span>Verkäufe</span></a>
+    <a href="#mehr" data-r="mehr"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="5" cy="12" r="1.8" fill="currentColor"/><circle cx="12" cy="12" r="1.8" fill="currentColor"/><circle cx="19" cy="12" r="1.8" fill="currentColor"/></svg><span>Mehr</span></a>
+  </nav>
+</div>
+<script src="krypto.js"></script>
+<script src="erloesrechner.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
