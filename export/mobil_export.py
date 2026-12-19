@@ -155,6 +155,24 @@ def veroeffentliche(blob: bytes, stand: str, push: bool = True) -> str:
 
 # ----------------------------------------------------------------------------
 
+def veroeffentlichtes_salz(runden: int = RUNDEN) -> bytes | None:
+    """Salz der zuletzt veroeffentlichten daten.enc (Zweig gh-pages auf GitHub), sofern lesbar und
+    mit denselben Runden erzeugt. Mit demselben Salz ergibt dasselbe Passwort auf jedem PC denselben
+    Schluessel: Das Handy bleibt dann angemeldet, egal welcher PC zuletzt hochgeladen hat."""
+    try:
+        holen = subprocess.run(["git", "-C", str(REPO), "fetch", "--quiet", "origin", ZWEIG],
+                               capture_output=True, timeout=60)
+        if holen.returncode != 0:
+            return None
+        r = subprocess.run(["git", "-C", str(REPO), "show", "FETCH_HEAD:daten.enc"], capture_output=True, timeout=60)
+    except Exception:
+        return None
+    kopf = r.stdout[:24] if r.returncode == 0 else b""
+    if len(kopf) < 24 or kopf[:4] != MAGIE or struct.unpack(">I", kopf[4:8])[0] != runden:
+        return None
+    return kopf[8:24]
+
+
 def einrichten(ablage: Path) -> int:
     print("Passwort fuer die Handy-App festlegen. Es wird nicht gespeichert, nur der daraus")
     print(f"abgeleitete Schluessel (geschuetzt fuer dein Windows-Konto) in {ablage}.")
@@ -168,7 +186,12 @@ def einrichten(ablage: Path) -> int:
     if len(passwort) < MIN_LAENGE:
         print(f"Bitte mindestens {MIN_LAENGE} Zeichen. Die Datei liegt oeffentlich im Netz, das Passwort ist der einzige Schutz.")
         return 1
-    salz = os.urandom(16)
+    salz = veroeffentlichtes_salz()
+    if salz:
+        print("Salz der veroeffentlichten Daten uebernommen: Mit demselben Passwort auf beiden PCs")
+        print("bleibt das Handy angemeldet, egal welcher PC zuletzt hochgeladen hat.")
+    else:
+        salz = os.urandom(16)
     print("Schluessel wird abgeleitet ...")
     speichere_schluessel(ablage, salz, RUNDEN, leite_schluessel_ab(passwort, salz))
     print("Fertig. Ab jetzt laedt jeder Lauf die Daten verschluesselt hoch.")

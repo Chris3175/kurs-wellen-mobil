@@ -83,8 +83,13 @@ Depot-Import, alle Erklärungen und „Passwort auf diesem Gerät vergessen“.
   eine veränderte Datei wird erkannt.
 - Auf dem Handy liegt der Schlüssel als nicht exportierbares Objekt im
   Browser-Speicher der App. Wer dein entsperrtes Handy hat, kann die App öffnen.
-- Passwort ändern: `--einrichten` erneut ausführen und exportieren. Das Handy
-  fragt beim nächsten Öffnen nach dem neuen Passwort. Frühere Datenstände, die
+- Passwort ändern oder vergessen: im Ordner von Kurs-Wellen `handy_passwort.bat`
+  doppelklicken (dasselbe wie `--einrichten` und danach ein Export). Das Handy
+  fragt beim nächsten Öffnen nach dem neuen Passwort. Lädt mehr als ein PC
+  hoch, auf jedem PC dasselbe Passwort festlegen: `--einrichten` übernimmt das
+  Salz der veröffentlichten Datei, dann ergibt dasselbe Passwort auf allen PCs
+  denselben Schlüssel, und das Handy bleibt angemeldet, egal welcher PC
+  zuletzt hochgeladen hat. Frühere Datenstände, die
   noch abrufbar sind oder die jemand gespeichert hat, schützt weiterhin nur das
   alte Passwort. Deshalb schon beim ersten Mal ein starkes wählen.
 - Die Seite ist für Suchmaschinen gesperrt (`noindex`), aber nicht geheim: wer
